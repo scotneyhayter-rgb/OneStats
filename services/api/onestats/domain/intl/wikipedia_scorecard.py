@@ -77,6 +77,7 @@ class PartialScorecard:
     result: dict[str, Any] | None = None
     innings: list[InningsLine] = field(default_factory=list)
     external_refs: dict[str, str] = field(default_factory=dict)
+    person_links: dict[str, str] = field(default_factory=dict)   # normalised player name -> wiki title
     provenance: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
@@ -216,7 +217,8 @@ def extract_scorecard(box: webextract.MatchBox, *, source_url: str | None = None
     card = PartialScorecard(
         teams=list(box.teams), source_url=source_url, start_date=start_date,
         date_precision=date_precision, venue=box.venue, result=box.result, innings=innings,
-        external_refs=dict(box.external_refs), warnings=list(warnings))
+        external_refs=dict(box.external_refs), person_links=dict(box.person_links),
+        warnings=list(warnings))
     card.provenance = {
         "source": "wikipedia",
         "source_url": source_url,

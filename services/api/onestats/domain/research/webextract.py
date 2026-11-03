@@ -188,6 +188,7 @@ class MatchBox:
     result: dict[str, Any] | None = None
     innings_lines: list[str] = field(default_factory=list)  # score-bearing lines (partial scorecard)
     external_refs: dict[str, str] = field(default_factory=dict)  # {"espncricinfo": id} — stored, never fetched
+    person_links: dict[str, str] = field(default_factory=dict)   # normalised player name -> wiki article title
     raw_text: str = ""
 
 
@@ -264,6 +265,28 @@ def _venue_from_box(table) -> str | None:
     return None
 
 
+# wiki links in a box that are NOT players (teams, grounds, dismissal glossary, etc.)
+_NON_PERSON_LINK_RE = re.compile(
+    r"cricket[_ ]team|/wiki/(Retired_hurt|Leg_before_wicket|Caught|Bowled_|Stumped|Run_out|"
+    r"Cricket_|Test_cricket|One_Day_International|Twenty20)", re.IGNORECASE)
+
+
+def _person_links_from_box(table) -> dict[str, str]:
+    """Map each linked PLAYER name in the box to its Wikipedia article title (a stable per-person
+    reference for identity resolution). Team/ground/glossary links are excluded. We only record the link
+    a human can verify — never assert it is a given person."""
+    out: dict[str, str] = {}
+    for a in table.find_all("a", href=True):
+        href = a["href"]
+        if not href.startswith("/wiki/") or _NON_PERSON_LINK_RE.search(href):
+            continue
+        title = (a.get("title") or a.get_text(" ", strip=True)).strip()
+        name = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+        if title and name and len(name) >= 3 and any(c.isalpha() for c in name):
+            out.setdefault(name.lower(), title)
+    return out
+
+
 def _external_refs_from_box(table) -> dict[str, str]:
     refs: dict[str, str] = {}
     for a in table.find_all("a", href=True):
@@ -303,7 +326,7 @@ def parse_match_boxes(html: str) -> list[MatchBox]:
             teams=names, team_links=links, dates=dates[:6] or [],
             venue=_venue_from_box(table), result=parse_result(raw),
             innings_lines=innings_lines[:40], external_refs=_external_refs_from_box(table),
-            raw_text=raw[:4000]))
+            person_links=_person_links_from_box(table), raw_text=raw[:4000]))
     return out
 
 
