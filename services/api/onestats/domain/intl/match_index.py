@@ -119,6 +119,40 @@ def register(
     return _get(conn, workspace_id, existing["id"])  # type: ignore[return-value]
 
 
+def add_source_ref(conn: Connection, workspace_id: UUID, actor: str, entry_id: UUID,
+                   source_system: str, source_ref: str, *, confidence: float | None = None) -> dict[str, Any]:
+    """Merge one more external reference into an existing entry — how a second source is reconciled onto
+    a match already indexed by another (e.g. adding Wikipedia's ref to a Cricsheet-imported match). A
+    ref already present for a DIFFERENT value is left untouched and flagged in ``notes`` as a conflict
+    for review — sources are never silently overwritten."""
+    entry = _get(conn, workspace_id, entry_id)
+    if entry is None:
+        raise ValueError("entry_not_found")
+    refs = dict(entry["source_refs"] or {})
+    existing = refs.get(source_system)
+    if existing is not None and existing != source_ref:
+        note = (f"source-ref conflict for {source_system}: kept {existing!r}, "
+                f"ignored incoming {source_ref!r} (resolve before trusting)")
+        conn.execute(
+            text("UPDATE match_index_entry SET notes = "
+                 "CASE WHEN notes IS NULL OR notes = '' THEN :n ELSE notes || E'\\n' || :n END, "
+                 "updated_at = now() WHERE id = :id"),
+            {"n": note, "id": entry_id})
+        audit.write_audit(conn, workspace_id, actor, "match_index.source_ref_conflict",
+                          entity="match_index_entry", entity_id=str(entry_id),
+                          after={"source_system": source_system, "kept": existing, "ignored": source_ref})
+        return _get(conn, workspace_id, entry_id)  # type: ignore[return-value]
+    refs[source_system] = source_ref
+    conn.execute(
+        text("UPDATE match_index_entry SET source_refs = CAST(:refs AS jsonb), "
+             "confidence = COALESCE(:conf, confidence), last_reconciled_at = now(), "
+             "updated_at = now() WHERE id = :id"),
+        {"refs": json.dumps(refs), "conf": confidence, "id": entry_id})
+    audit.write_audit(conn, workspace_id, actor, "match_index.add_source_ref", entity="match_index_entry",
+                      entity_id=str(entry_id), after={"source_system": source_system, "source_ref": source_ref})
+    return _get(conn, workspace_id, entry_id)  # type: ignore[return-value]
+
+
 def link_match(conn: Connection, workspace_id: UUID, actor: str, entry_id: UUID, match_id: UUID, *,
                complete: bool = False) -> dict[str, Any]:
     """Link an imported match to its index entry and move it to ``imported`` (or ``complete``). Only a
