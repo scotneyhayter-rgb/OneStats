@@ -320,11 +320,19 @@ def parse_match_boxes(html: str) -> list[MatchBox]:
         dates = [d if isinstance(d, str) else next((g for g in d if g), "") for d in dates]
         dates = [d.strip() for d in dates if d and d.strip()]
         innings_lines = [ln for ln in raw.splitlines() if _SCORE_RE.search(ln)]
+        result = parse_result(raw)
+        # when the box says a side WON, record which side (matched against the two names); the margin
+        # came from parse_result. We only set a winner we can read directly — never inferred.
+        if result and result.get("outcome") == "win":
+            for nm in names:
+                if re.search(rf"\b{re.escape(nm)}\b\s+won\b", raw, re.IGNORECASE):
+                    result = {**result, "winner": nm}
+                    break
         out.append(MatchBox(
             summary=(table.select_one(".summary").get_text(" ", strip=True)
                      if table.select_one(".summary") else None),
             teams=names, team_links=links, dates=dates[:6] or [],
-            venue=_venue_from_box(table), result=parse_result(raw),
+            venue=_venue_from_box(table), result=result,
             innings_lines=innings_lines[:40], external_refs=_external_refs_from_box(table),
             person_links=_person_links_from_box(table), raw_text=raw[:4000]))
     return out
