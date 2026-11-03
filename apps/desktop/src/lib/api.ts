@@ -1416,6 +1416,37 @@ export interface CricsheetSummary {
   imports: { awaiting_verification: number; skipped: number; failed: number; total: number };
   backfills: CricsheetBackfill[];
 }
+/** Pre-2005 reconstruction backfill state (Wikipedia season/series crawl -> unapproved drafts). */
+export interface ReconstructionBackfill {
+  id: string;
+  format: IntlFormat;
+  status: BackfillStatus;
+  start_year: number;
+  end_year: number;
+  cursor_year: number;
+  pages_crawled: number;
+  boxes_seen: number;
+  drafts_created: number;
+  drafts_updated: number;
+  reconciled: number;
+  failed: number;
+  last_page: string | null;
+  last_error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+/** Per-format coverage/gap counts. expected is null when unknown (never fabricated as zero). */
+export interface IntlGapFormat {
+  indexed: number;
+  imported: number;
+  missing: number;
+  expected: number | null;
+  coverage_state: string;
+}
+export interface IntlGapsResponse {
+  gaps: Record<string, IntlGapFormat>;
+  backfills: ReconstructionBackfill[];
+}
 export interface IdentityReviewRow {
   id: string;
   person_a_id: string;
@@ -2281,4 +2312,8 @@ export const api = {
     request<CricsheetBackfill>(`/api/v1/workspaces/${w}/cricsheet/backfills/${fmt}/${action}`, { method: "POST" }),
   cricsheetIdentityReviews: (w: string, statusFilter = "pending") =>
     request<IdentityReviewRow[]>(`/api/v1/workspaces/${w}/cricsheet/identity-reviews${qs({ status_filter: statusFilter })}`),
+  intlGaps: (w: string) =>
+    request<IntlGapsResponse>(`/api/v1/workspaces/${w}/intl-reconstruction/gaps`),
+  intlReconstructionControl: (w: string, fmt: string, action: "start" | "pause" | "resume" | "cancel") =>
+    request<ReconstructionBackfill>(`/api/v1/workspaces/${w}/intl-reconstruction/backfills/${fmt}/${action}`, { method: "POST" }),
 };

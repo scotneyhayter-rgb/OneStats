@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 
 const H = vi.hoisted(() => ({
   cricsheetSummary: vi.fn(), cricsheetImports: vi.fn(), cricsheetControl: vi.fn(),
-  cricsheetIdentityReviews: vi.fn(),
+  cricsheetIdentityReviews: vi.fn(), intlGaps: vi.fn(), intlReconstructionControl: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({ ApiError: class ApiError extends Error {}, api: H }));
@@ -33,11 +33,22 @@ const SUMMARY = {
   ],
 };
 
+const GAPS = {
+  gaps: {
+    test: { indexed: 2360, imported: 2631, missing: 118, expected: null, coverage_state: "partial" },
+    odi: { indexed: 0, imported: 0, missing: 0, expected: null, coverage_state: "unknown" },
+    t20i: { indexed: 0, imported: 0, missing: 0, expected: null, coverage_state: "unknown" },
+  },
+  backfills: [],
+};
+
 function setup() {
   H.cricsheetSummary.mockResolvedValue(SUMMARY);
   H.cricsheetImports.mockResolvedValue([]);
   H.cricsheetIdentityReviews.mockResolvedValue([]);
   H.cricsheetControl.mockResolvedValue(SUMMARY.backfills[0]);
+  H.intlGaps.mockResolvedValue(GAPS);
+  H.intlReconstructionControl.mockResolvedValue({ format: "test", status: "pending" });
 }
 
 afterEach(cleanup);
@@ -65,5 +76,16 @@ describe("Import Management page", () => {
     await user.click(screen.getByRole("tab", { name: /Source info/i }));
     expect(await screen.findByText("Cricsheet")).toBeTruthy();
     expect(screen.getByText(/never fetched/i)).toBeTruthy();
+  });
+
+  it("shows the pre-2005 coverage gap honestly (expected unknown, not zero)", async () => {
+    setup();
+    render(<MemoryRouter><ImportManagement /></MemoryRouter>);
+    await screen.findByText("Coverage & pre-2005 gap");
+    // expected is unknown for every format (never fabricated as 0); the missing remainder is shown
+    expect(screen.getAllByText("unknown").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText("118")).toBeTruthy();   // test missing remainder
+    // the gap backfill offers its own control, distinct from the Cricsheet import
+    expect((await screen.findAllByRole("button", { name: /Backfill gap/i })).length).toBe(3);
   });
 });

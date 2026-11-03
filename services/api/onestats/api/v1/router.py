@@ -21,6 +21,7 @@ from onestats.api.v1 import (
     imports,
     innings,
     integrations,
+    intl_reconstruction,
     intl_stats,
     match_formats,
     match_index,
@@ -86,6 +87,7 @@ api_v1.include_router(match_formats.router)
 api_v1.include_router(match_index.router)
 api_v1.include_router(intl_stats.router)
 api_v1.include_router(cricsheet.router)
+api_v1.include_router(intl_reconstruction.router)
 api_v1.include_router(scheduler.router)
 api_v1.include_router(innings.router)
 api_v1.include_router(batting.router)

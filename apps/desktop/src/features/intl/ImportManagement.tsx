@@ -18,6 +18,7 @@ import { Card, CardContent } from "../../components/ui/card";
 import {
   api, ApiError,
   type CricsheetBackfill, type CricsheetImportRow, type CricsheetSummary, type IdentityReviewRow,
+  type IntlGapsResponse, type IntlGapFormat, type ReconstructionBackfill,
 } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { canManage } from "../../lib/permissions";
@@ -46,6 +47,7 @@ export function ImportManagement() {
   const workspaceId = current?.id ?? null;
 
   const [summary, setSummary] = useState<CricsheetSummary | null>(null);
+  const [gaps, setGaps] = useState<IntlGapsResponse | null>(null);
   const [tab, setTab] = useState<Tab>("review");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +56,12 @@ export function ImportManagement() {
     if (!workspaceId) return;
     setError(null);
     try {
-      setSummary(await api.cricsheetSummary(workspaceId));
+      const [s, g] = await Promise.all([
+        api.cricsheetSummary(workspaceId),
+        api.intlGaps(workspaceId).catch(() => null),
+      ]);
+      setSummary(s);
+      setGaps(g);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not load import status.");
     }
@@ -69,6 +76,20 @@ export function ImportManagement() {
     catch (e) { setError(e instanceof ApiError ? e.message : "The action could not be completed."); }
     finally { setBusy(null); }
   };
+
+  const reconControl = async (fmt: string, action: "start" | "pause" | "resume" | "cancel") => {
+    if (!workspaceId) return;
+    setBusy(`recon-${fmt}-${action}`); setError(null);
+    try { await api.intlReconstructionControl(workspaceId, fmt, action); await load(); }
+    catch (e) { setError(e instanceof ApiError ? e.message : "The action could not be completed."); }
+    finally { setBusy(null); }
+  };
+
+  const reconByFormat = useMemo(() => {
+    const m = new Map<string, ReconstructionBackfill>();
+    for (const b of gaps?.backfills ?? []) m.set(b.format, b);
+    return m;
+  }, [gaps]);
 
   const byFormat = useMemo(() => {
     const m = new Map<string, CricsheetBackfill>();
@@ -118,6 +139,26 @@ export function ImportManagement() {
             {FORMATS.map((fmt) => (
               <BackfillCard key={fmt} fmt={fmt} row={byFormat.get(fmt) ?? null} admin={admin}
                 busy={busy} onControl={control} />
+            ))}
+          </div>
+        </CardContent></Card>
+
+        {/* Coverage & the pre-2005 gap: honest indexed/imported/missing + reconstruction backfill */}
+        <Card><CardContent className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <Database className="h-5 w-5 text-brand" aria-hidden />
+            <h3 className="text-sm font-semibold">Coverage &amp; pre-2005 gap</h3>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Cricsheet's structured data effectively begins in 2005. The reconstruction backfill fills the
+            earlier gap from Wikipedia — as PARTIAL, UNAPPROVED drafts for review. &ldquo;Expected&rdquo;
+            is shown only when at least two sources agree; otherwise it is <em>unknown</em> (never zero),
+            and &ldquo;missing&rdquo; counts indexed matches that still have no scorecard.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {FORMATS.map((fmt) => (
+              <GapCard key={fmt} fmt={fmt} gap={gaps?.gaps?.[fmt]} row={reconByFormat.get(fmt) ?? null}
+                admin={admin} busy={busy} onControl={reconControl} />
             ))}
           </div>
         </CardContent></Card>
@@ -181,6 +222,65 @@ function BackfillCard({ fmt, row, admin, busy, onControl }: {
             <Button size="sm" disabled={busy !== null} onClick={() => onControl(fmt, "start")} className="gap-1">
               {busy === `${fmt}-start` ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}
               {status === "completed" ? "Re-scan" : "Start"}
+            </Button>
+          )}
+          {status === "running" && (
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => onControl(fmt, "pause")} className="gap-1">
+              <Pause className="h-3.5 w-3.5" aria-hidden /> Pause
+            </Button>
+          )}
+          {status === "paused" && (
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => onControl(fmt, "resume")} className="gap-1">
+              <Play className="h-3.5 w-3.5" aria-hidden /> Resume
+            </Button>
+          )}
+          {active && (
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => onControl(fmt, "cancel")} className="gap-1">
+              <StopCircle className="h-3.5 w-3.5" aria-hidden /> Cancel
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GapCard({ fmt, gap, row, admin, busy, onControl }: {
+  fmt: string; gap?: IntlGapFormat; row: ReconstructionBackfill | null; admin: boolean; busy: string | null;
+  onControl: (fmt: string, action: "start" | "pause" | "resume" | "cancel") => void;
+}) {
+  const status = row?.status;
+  const active = status ? ACTIVE.includes(status) : false;
+  const key = (a: string) => `recon-${fmt}-${a}`;
+  return (
+    <div className="flex flex-col gap-2 rounded-[var(--radius-app)] border border-border p-3">
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-semibold">{FORMAT_LABEL[fmt]}</span>
+        {status ? <Badge variant={STATUS_VARIANT[status]}>{status}</Badge> : <Badge variant="muted">not started</Badge>}
+      </div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
+        <span className="text-muted-foreground">Expected</span>
+        <span className="text-right tabular-nums">{gap?.expected ?? "unknown"}</span>
+        <span className="text-muted-foreground">Indexed</span>
+        <span className="text-right tabular-nums">{gap?.indexed ?? "—"}</span>
+        <span className="text-muted-foreground">Imported</span>
+        <span className="text-right tabular-nums">{gap?.imported ?? "—"}</span>
+        <span className="text-muted-foreground">Missing</span>
+        <span className="text-right tabular-nums font-medium">{gap?.missing ?? "—"}</span>
+      </div>
+      {row && (
+        <div className="text-[11px] text-muted-foreground">
+          scan {row.cursor_year}/{row.end_year} · {row.drafts_created} drafts · {row.pages_crawled} pages
+          {row.failed ? ` · ${row.failed} failed` : ""}
+        </div>
+      )}
+      {row?.last_error && <p className="text-[11px] text-danger">Last error: {row.last_error}</p>}
+      {admin && (
+        <div className="flex flex-wrap gap-1">
+          {(!status || status === "completed" || status === "cancelled") && (
+            <Button size="sm" disabled={busy !== null} onClick={() => onControl(fmt, "start")} className="gap-1">
+              {busy === key("start") ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}
+              {status === "completed" ? "Re-scan" : "Backfill gap"}
             </Button>
           )}
           {status === "running" && (
