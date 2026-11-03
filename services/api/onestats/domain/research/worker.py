@@ -101,6 +101,12 @@ class ResearchWorker:
             # is active. Its failure must never stop the research loop.
             self._cricsheet_tick()
 
+            # Intl reconstruction backfill tick (International workspace): crawl one bounded batch of
+            # season/series pages and reconstruct their match boxes into unapproved drafts for the
+            # pre-2005 gap. Like the Cricsheet tick it does network I/O outside any DB transaction, is
+            # due-gated and failure-isolated, and a no-op when no backfill is active.
+            self._reconstruction_tick()
+
             if not did_work:
                 self._stop.wait(self._poll)
 
@@ -119,6 +125,14 @@ class ResearchWorker:
             cricsheet_worker.run_due(self._engine)
         except Exception as exc:  # noqa: BLE001 - cricsheet tick must never stop the research loop
             log.warning("Cricsheet tick failed: %s", type(exc).__name__)
+
+    def _reconstruction_tick(self) -> None:
+        try:
+            from onestats.domain.intl import reconstruction_backfill
+
+            reconstruction_backfill.run_due(self._engine)
+        except Exception as exc:  # noqa: BLE001 - reconstruction tick must never stop the research loop
+            log.warning("Reconstruction tick failed: %s", type(exc).__name__)
 
     def _safe_reconcile(self, wsid: str) -> None:
         try:
