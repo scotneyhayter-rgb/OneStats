@@ -17,7 +17,8 @@ import { Input, Textarea } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
 import { useAuth } from "../../lib/auth";
 import {
-  api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy, type Person,
+  api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy,
+  type LinkableRecognition, type Person, type ServiceLeadershipRow,
 } from "../../lib/api";
 import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
@@ -63,6 +64,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const [trophies, setTrophies] = useState<CabinetTrophy[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
+  const [integrateOpen, setIntegrateOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addPreselect, setAddPreselect] = useState<string | undefined>();
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -95,6 +97,9 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
               <Button onClick={() => { setAddPreselect(undefined); setAddOpen(true); }}>
                 Add Award Winner
               </Button>
+            )}
+            {canRecord && (
+              <Button variant="outline" onClick={() => setIntegrateOpen(true)}>Integrate recognition</Button>
             )}
             {canDefine && (
               <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Awards</Button>
@@ -149,8 +154,13 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
             ))}
           </div>
         )}
+        <ServiceLeadershipSection w={w} organisationId={organisationId} />
       </CardContent>
 
+      {integrateOpen && (
+        <IntegrateRecognitionModal w={w} organisationId={organisationId}
+          onClose={() => { setIntegrateOpen(false); load(); }} />
+      )}
       {manageOpen && (
         <ManageAwardsModal w={w} organisationId={organisationId}
           onClose={() => { setManageOpen(false); load(); }} />
@@ -595,6 +605,89 @@ function RecipientRow({ w, draft, isFirst, onChange, onRemove }:
         {RECIPIENT_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </Select>
       {!isFirst && <span className="text-xs text-muted">Joint recipient</span>}
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------------- Integrate existing recognition
+
+function IntegrateRecognitionModal({ w, organisationId, onClose }:
+  { w: string; organisationId: string; onClose: () => void }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<LinkableRecognition[]>([]);
+  const [defs, setDefs] = useState<AwardDefinition[]>([]);
+  const [choice, setChoice] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    api.awardsLinkableRecognition(w, organisationId).then(setRows).catch((e) => toast.error(msg(e)));
+    api.awardsDefinitions(w, organisationId, false).then(setDefs).catch(() => undefined);
+  }, [w, organisationId]);
+  useEffect(load, [load]);
+
+  const link = async (r: LinkableRecognition) => {
+    const defId = choice[r.id];
+    if (!defId) { toast.error("Choose an award to link to"); return; }
+    setBusy(r.id);
+    try {
+      const body = { award_definition_id: defId, organisation_id: r.organisation_id ?? organisationId };
+      if (r.source === "honour") await api.awardsLinkHonour(w, r.id, body);
+      else await api.awardsLinkRecognition(w, r.id, body);
+      toast.success("Recognition integrated"); load();
+    } catch (e) { toast.error(msg(e)); } finally { setBusy(null); }
+  };
+
+  return (
+    <Modal open title="Integrate existing recognition" onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">
+          Link existing recognition records to a configured award — once, without re-entering them. The
+          original record is preserved and is never marked verified automatically.
+        </p>
+        {rows.length === 0 ? (
+          <p className="text-sm text-muted">No unlinked recognition records to integrate.</p>
+        ) : rows.map((r) => (
+          <div key={r.id} className="rounded border border-border p-2 space-y-2">
+            <div className="text-sm">
+              <span className="font-medium">{r.person ?? "Unknown recipient"}</span>
+              {" — "}{r.title ?? r.recognition_type}
+              {r.season_label ? ` (${r.season_label})` : ""}
+              <Badge variant="muted" className="ml-2">{r.source}</Badge>
+            </div>
+            <div className="flex gap-2">
+              <Select value={choice[r.id] ?? ""} onChange={(e) => setChoice((c) => ({ ...c, [r.id]: e.target.value }))}>
+                <option value="">Link to award…</option>
+                {defs.map((d) => <option key={d.id} value={d.id}>{d.current_name}</option>)}
+              </Select>
+              <Button disabled={busy === r.id || !choice[r.id]} onClick={() => link(r)}>Link</Button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Service & Leadership
+
+function ServiceLeadershipSection({ w, organisationId }: { w: string; organisationId: string }) {
+  const [rows, setRows] = useState<ServiceLeadershipRow[]>([]);
+  useEffect(() => {
+    api.awardsServiceLeadership(w, { organisation_id: organisationId }).then(setRows).catch(() => setRows([]));
+  }, [w, organisationId]);
+  if (rows.length === 0) return null;
+  return (
+    <div className="border-t border-border pt-3">
+      <h3 className="text-sm font-semibold">Service &amp; Leadership Recognition</h3>
+      <p className="text-xs text-muted">Appointed roles — recognised separately; never counted as award wins.</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {rows.map((r) => (
+          <span key={r.id} className="rounded border border-border px-2 py-1 text-xs">
+            <span className="font-medium">{r.role}</span> — {r.person}
+            {r.season_label ? ` (${r.season_label})` : ""}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }

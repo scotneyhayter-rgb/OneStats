@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from onestats.api.deps import RequestContext, SettingsDep, require_permission
 from onestats.db.session import get_engine
 from onestats.db.workspace import workspace_transaction
-from onestats.domain.awards import cabinet, definitions, design_periods, presentations
+from onestats.domain.awards import cabinet, definitions, design_periods, integration, presentations
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/awards", tags=["awards"])
 
@@ -26,7 +26,7 @@ RecordCtx = Annotated[RequestContext, Depends(require_permission("award.record")
 EditCtx = Annotated[RequestContext, Depends(require_permission("award.edit"))]
 DesignCtx = Annotated[RequestContext, Depends(require_permission("trophy.design.manage"))]
 
-_NOT_FOUND = {"definition_not_found", "presentation_not_found"}
+_NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found", "honour_not_found"}
 
 
 def _engine(settings):
@@ -159,6 +159,14 @@ class SeedPeriodsBody(BaseModel):
     force: bool = False
 
 
+class LinkRecognitionBody(BaseModel):
+    award_definition_id: UUID
+    award_version_id: UUID | None = None
+    organisation_id: UUID | None = None
+    verification_status: str = Field(default="supported",
+                                     pattern="^(unverified|supported|disputed|corrected)$")
+
+
 def _recipients(items: list[Recipient]) -> list[dict[str, Any]]:
     return [r.model_dump(exclude_none=True) for r in items]
 
@@ -223,6 +231,21 @@ def list_design_periods(workspace_id: UUID, organisation_id: UUID, settings: Set
         return design_periods.list_periods(conn, workspace_id, organisation_id)
 
 
+@router.get("/recognition/linkable")
+def linkable_recognition(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx,
+                         organisation_id: UUID | None = None) -> list[dict[str, Any]]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return integration.list_linkable_recognition(conn, workspace_id, organisation_id=organisation_id)
+
+
+@router.get("/service-leadership")
+def service_leadership(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx,
+                       organisation_id: UUID | None = None, person_id: UUID | None = None) -> list[dict[str, Any]]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return integration.service_leadership(conn, workspace_id, organisation_id=organisation_id,
+                                              person_id=person_id)
+
+
 # --------------------------------------------------------------------------- writes
 
 @router.post("/definitions", status_code=status.HTTP_201_CREATED)
@@ -277,6 +300,28 @@ def seed_design_periods(workspace_id: UUID, body: SeedPeriodsBody, settings: Set
     with workspace_transaction(_engine(settings), workspace_id) as conn:
         return design_periods.seed_default_periods(conn, workspace_id, str(ctx.user["id"]),
                                                    body.organisation_id, force=body.force)
+
+
+@router.post("/recognition/{recognition_id}/link", status_code=status.HTTP_201_CREATED)
+def link_recognition(workspace_id: UUID, recognition_id: UUID, body: LinkRecognitionBody,
+                     settings: SettingsDep, ctx: RecordCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return integration.link_recognition(conn, workspace_id, str(ctx.user["id"]), recognition_id,
+                                                **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/honours/{honour_id}/link", status_code=status.HTTP_201_CREATED)
+def link_honour(workspace_id: UUID, honour_id: UUID, body: LinkRecognitionBody, settings: SettingsDep,
+                ctx: RecordCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return integration.link_honour(conn, workspace_id, str(ctx.user["id"]), honour_id,
+                                           **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
 
 
 @router.post("/presentations", status_code=status.HTTP_201_CREATED)

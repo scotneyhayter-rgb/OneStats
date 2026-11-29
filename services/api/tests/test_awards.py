@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, text
 from onestats.core.config import get_settings
 from onestats.db.workspace import set_workspace
 from onestats.domain import organisations, people, relationships, teams
-from onestats.domain.awards import cabinet, definitions, design_periods, presentations
+from onestats.domain.awards import cabinet, definitions, design_periods, integration, presentations
 
 settings = get_settings()
 pytestmark = pytest.mark.skipif(not settings.db_configured, reason="no live database credential configured")
@@ -304,6 +304,74 @@ def test_merged_club_shows_predecessor_awards_without_reassigning(conn):
     # Moyston's own cabinet is unchanged and never shows the merged club's awards.
     assert [t["current_name"] for t in cabinet.organisation_cabinet(conn, wid, moyston)] \
         == ["Moyston Batting Average Award"]
+
+
+def _recognition(conn, wid, org, person, rtype, title, season=None):
+    return conn.execute(text(
+        "INSERT INTO person_recognition(workspace_id, person_id, organisation_id, recognition_type, "
+        "title, season_label) VALUES (:w,:p,:o,:rt,:t,:s) RETURNING id"),
+        {"w": wid, "p": person, "o": org, "rt": rtype, "t": title, "s": season}).scalar_one()
+
+
+def _leadership(conn, wid, org, person, role, season=None):
+    return conn.execute(text(
+        "INSERT INTO person_leadership(workspace_id, person_id, organisation_id, role, season_label) "
+        "VALUES (:w,:p,:o,:r,:s) RETURNING id"),
+        {"w": wid, "p": person, "o": org, "r": role, "s": season}).scalar_one()
+
+
+def test_link_existing_recognition_without_duplicate(conn):
+    """Admin §5 / AT-8: an existing Life Member recognition integrates into the Awards Centre without
+    re-entry or duplication; the source row is preserved; linking is idempotent; never auto-verified."""
+    wid = _ws(conn, "AW RECOG")
+    oid = _org(conn, wid)
+    person = people.create_person(conn, wid, ACTOR, display_name="Daniel Taylor")  # fictional stand-in
+    rec = _recognition(conn, wid, oid, person, "Life Member", "Life Member", season="2015")
+    award = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                          official_name="Life Membership", award_kind="service")
+
+    # Appears as a linkable candidate before linking.
+    assert any(c["id"] == str(rec) for c in integration.list_linkable_recognition(conn, wid))
+
+    pres = integration.link_recognition(conn, wid, ACTOR, rec, award_definition_id=award["id"])
+    assert pres["origin_recognition_id"] == str(rec)
+    assert pres["recipients"][0]["name"] == "Daniel Taylor"
+    assert pres["recipients"][0]["recipient_type"] == "life_member"
+    assert pres["verification_status"] == "supported"           # NOT verified
+    assert pres["season_label"] == "2015" and pres["date_precision"] == "season"
+
+    # No longer linkable; original recognition row preserved; second link is idempotent (no duplicate).
+    assert not any(c["id"] == str(rec) for c in integration.list_linkable_recognition(conn, wid))
+    assert conn.execute(text("SELECT 1 FROM person_recognition WHERE id=:r"), {"r": rec}).first() is not None
+    again = integration.link_recognition(conn, wid, ACTOR, rec, award_definition_id=award["id"])
+    assert again["id"] == pres["id"]
+    assert conn.execute(text("SELECT count(*) FROM award_presentation WHERE origin_recognition_id=:r"),
+                        {"r": rec}).scalar_one() == 1
+
+
+def test_recognition_link_never_auto_verifies(conn):
+    wid = _ws(conn, "AW NOVERIFY")
+    oid = _org(conn, wid)
+    person = people.create_person(conn, wid, ACTOR, display_name="Some One")
+    rec = _recognition(conn, wid, oid, person, "Honorary Member", "Honorary Member")
+    award = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Honorary Membership")
+    with pytest.raises(ValueError, match="cannot_auto_verify"):
+        integration.link_recognition(conn, wid, ACTOR, rec, award_definition_id=award["id"],
+                                     verification_status="verified")
+
+
+def test_leadership_is_service_not_award(conn):
+    """Admin §6 / AT-9: appointments are Service & Leadership, never awards; excluded from linkable."""
+    wid = _ws(conn, "AW LEADERSHIP")
+    oid = _org(conn, wid)
+    person = people.create_person(conn, wid, ACTOR, display_name="The President")
+    _leadership(conn, wid, oid, person, "President", season="2020")
+    svc = integration.service_leadership(conn, wid, organisation_id=oid)
+    assert len(svc) == 1 and svc[0]["role"] == "President" and svc[0]["person"] == "The President"
+    # Leadership never appears as a linkable award candidate and creates no presentation.
+    assert integration.list_linkable_recognition(conn, wid) == []
+    assert conn.execute(text("SELECT count(*) FROM award_presentation WHERE workspace_id=:w"),
+                        {"w": wid}).scalar_one() == 0
 
 
 def test_workspace_isolation(conn):

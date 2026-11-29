@@ -1621,6 +1621,29 @@ export interface ApplicableVersion {
   certain: boolean;
   candidates: AwardVersion[];
 }
+export interface LinkableRecognition {
+  id: string;
+  person_id: string | null;
+  person: string | null;
+  organisation_id: string | null;
+  recognition_type: string | null;
+  title: string | null;
+  awarded_on: string | null;
+  season_label: string | null;
+  source: string;
+  suggested_recipient_type: string;
+}
+export interface ServiceLeadershipRow {
+  id: string;
+  person_id: string;
+  person: string;
+  organisation_id: string | null;
+  role: string;
+  season_label: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
+  note: string | null;
+}
 
 export const api = {
   baseUrl: getApiBase(),
@@ -2404,6 +2427,14 @@ export const api = {
     request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
   awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsLinkableRecognition: (w: string, organisationId?: string) =>
+    request<LinkableRecognition[]>(`/api/v1/workspaces/${w}/awards/recognition/linkable${qs({ organisation_id: organisationId })}`),
+  awardsServiceLeadership: (w: string, opts: { organisation_id?: string; person_id?: string } = {}) =>
+    request<ServiceLeadershipRow[]>(`/api/v1/workspaces/${w}/awards/service-leadership${qs(opts)}`),
+  awardsLinkRecognition: (w: string, recognitionId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/recognition/${recognitionId}/link`, { method: "POST", body }),
+  awardsLinkHonour: (w: string, honourId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/honours/${honourId}/link`, { method: "POST", body }),
   awardsSeedDesignPeriods: (w: string, body: { organisation_id: string; force?: boolean }) =>
     request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods/seed`, { method: "POST", body }),
   awardsCreatePresentation: (w: string, body: Record<string, unknown>) =>
