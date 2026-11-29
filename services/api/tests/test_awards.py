@@ -21,6 +21,7 @@ from onestats.domain.awards import (
     definitions,
     design_periods,
     designs,
+    heritage,
     historical,
     integration,
     premierships_cab,
@@ -529,6 +530,47 @@ def test_premiership_cabinet_items_do_not_inflate_count(conn):
     assert len(cab["premierships"][0]["recognition_items"]) == 3
     assert cab["premierships"][0]["winning_teams"] == ["First XI"]
     assert cab["premierships"][0]["recognition_items"][0]["item_type"] == "cup"  # primary first
+
+
+def test_heritage_story_and_awards_named_for(conn):
+    """Master §11: a story may commemorate a person; that is NOT a win (separate 'named in honour' read)."""
+    wid = _ws(conn, "AW HERITAGE")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Terry Bond Batting Average Trophy")
+    terry = people.create_person(conn, wid, ACTOR, display_name="Terry Bond")
+    story = heritage.upsert_story(conn, wid, ACTOR, UUID(d["id"]), brief_story="Named for a club great.",
+                                  commemorated_person_id=terry, relationship_type="in_honour_of")
+    assert story["commemorated_person"] == "Terry Bond" and story["verification_status"] == "unverified"
+    # Update is idempotent on the same award (one story per award).
+    heritage.upsert_story(conn, wid, ACTOR, UUID(d["id"]), significance="Highest H&A average.")
+    assert heritage.get_story(conn, wid, UUID(d["id"]))["brief_story"] == "Named for a club great."
+    named = heritage.awards_named_for(conn, wid, terry)
+    assert len(named) == 1 and named[0]["relationship_type"] == "in_honour_of"
+    # Being commemorated is not a win: Terry's trophy cabinet is empty.
+    assert cabinet.person_cabinet(conn, wid, terry)["total"] == 0
+
+
+def test_cabinet_view_modes(conn):
+    """Master §2/§9 viewing modes: most-decorated ranking, season grouping, chronological timeline."""
+    wid = _ws(conn, "AW VIEWS")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Clubman")
+    star = people.create_person(conn, wid, ACTOR, display_name="Star")
+    other = people.create_person(conn, wid, ACTOR, display_name="Other")
+    for yr in (2018, 2019, 2020):
+        presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=d["id"],
+                                           presentation_year=yr, date_precision="year",
+                                           recipients=[{"person_id": star}])
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=d["id"],
+                                       presentation_year=2021, date_precision="year",
+                                       recipients=[{"person_id": other}])
+    md = cabinet.org_view(conn, wid, oid, mode="most_decorated")
+    assert md["rows"][0]["name"] == "Star" and md["rows"][0]["awards"] == 3
+    season = cabinet.org_view(conn, wid, oid, mode="season")
+    assert {s["season"] for s in season["seasons"]} == {"2018", "2019", "2020", "2021"}
+    timeline = cabinet.org_view(conn, wid, oid, mode="historical_timeline")
+    assert [e["presentation_year"] for e in timeline["events"]] == [2018, 2019, 2020, 2021]
 
 
 def test_workspace_isolation(conn):

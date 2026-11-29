@@ -18,6 +18,7 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
   const { current } = useWorkspace();
   const w = current?.id;
   const [cab, setCab] = useState<PersonCabinet | null>(null);
+  const [named, setNamed] = useState<Awaited<ReturnType<typeof api.awardsNamedFor>>>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -25,14 +26,26 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
     api.awardsPersonCabinet(w, personId)
       .then((c) => { setCab(c); setError(null); })
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
+    api.awardsNamedFor(w, personId).then(setNamed).catch(() => setNamed([]));
   }, [w, personId]);
+
+  const namedSection = named.length > 0 && (
+    <div className="rounded-lg border border-border bg-surface p-3">
+      <p className="text-sm font-medium">Awards named in their honour</p>
+      <p className="text-xs text-muted">Commemorative — not counted as wins.</p>
+      <ul className="mt-1 text-sm">
+        {named.map((n) => <li key={n.award_definition_id}>{n.current_name}</li>)}
+      </ul>
+    </div>
+  );
 
   if (error) return <p className="text-sm text-danger">{error}</p>;
   if (!cab) return <p className="text-sm text-muted">Loading trophy cabinet…</p>;
-  if (cab.total === 0) return <p className="text-sm text-muted">No awards recorded yet.</p>;
+  if (cab.total === 0) return <>{namedSection || <p className="text-sm text-muted">No awards recorded yet.</p>}</>;
 
   return (
     <div className="space-y-3">
+      {namedSection}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="font-medium">{cab.total} award{cab.total === 1 ? "" : "s"}</span>
         {Object.entries(cab.by_kind).map(([k, n]) => (

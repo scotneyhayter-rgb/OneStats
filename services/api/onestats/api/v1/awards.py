@@ -22,6 +22,7 @@ from onestats.domain.awards import (
     definitions,
     design_periods,
     designs,
+    heritage,
     historical,
     integration,
     premierships_cab,
@@ -37,6 +38,7 @@ EditCtx = Annotated[RequestContext, Depends(require_permission("award.edit"))]
 VerifyCtx = Annotated[RequestContext, Depends(require_permission("award.verify"))]
 ApproveCtx = Annotated[RequestContext, Depends(require_permission("award.approve"))]
 DesignCtx = Annotated[RequestContext, Depends(require_permission("trophy.design.manage"))]
+HeritageCtx = Annotated[RequestContext, Depends(require_permission("heritage.manage"))]
 
 _NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found",
               "honour_not_found", "premiership_not_found"}
@@ -176,6 +178,21 @@ class SeedLibraryBody(BaseModel):
     force: bool = False
 
 
+class HeritageStoryBody(BaseModel):
+    brief_story: str | None = None
+    extended_story: str | None = None
+    reason_established: str | None = None
+    significance: str | None = None
+    commemorated_person_id: UUID | None = None
+    relationship_type: str | None = None
+    first_presentation_season: str | None = None
+    research_notes: str | None = None
+    sources: str | None = None
+    verification_status: str | None = Field(default=None,
+                                            pattern="^(unverified|supported|verified|disputed|corrected)$")
+    public_visible: bool | None = None
+
+
 class PremiershipItemBody(BaseModel):
     item_type: str = Field(pattern="^(cup|shield|pennant|flag|banner|medal|plaque|other)$")
     label: str | None = None
@@ -293,6 +310,44 @@ def applicable_version(workspace_id: UUID, definition_id: UUID, settings: Settin
 def person_cabinet(workspace_id: UUID, person_id: UUID, settings: SettingsDep, ctx: ViewCtx) -> dict[str, Any]:
     with workspace_transaction(_engine(settings), workspace_id) as conn:
         return cabinet.person_cabinet(conn, workspace_id, person_id)
+
+
+@router.get("/person/{person_id}/awards-named-for")
+def awards_named_for(workspace_id: UUID, person_id: UUID, settings: SettingsDep,
+                     ctx: ViewCtx) -> list[dict[str, Any]]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return heritage.awards_named_for(conn, workspace_id, person_id)
+
+
+@router.get("/view")
+def org_view(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep, ctx: ViewCtx,
+             mode: str = "most_decorated", include_predecessors: bool = False, top: int = 20) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return cabinet.org_view(conn, workspace_id, organisation_id, mode=mode,
+                                    include_predecessors=include_predecessors, top=top)
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.get("/definitions/{definition_id}/story")
+def get_story(workspace_id: UUID, definition_id: UUID, settings: SettingsDep,
+              ctx: ViewCtx) -> dict[str, Any] | None:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return heritage.get_story(conn, workspace_id, definition_id)
+
+
+@router.put("/definitions/{definition_id}/story")
+def put_story(workspace_id: UUID, definition_id: UUID, body: HeritageStoryBody, settings: SettingsDep,
+              ctx: HeritageCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            if definitions.get_definition(conn, definition_id) is None:
+                raise ValueError("definition_not_found")
+            return heritage.upsert_story(conn, workspace_id, str(ctx.user["id"]), definition_id,
+                                         **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
 
 
 @router.get("/presentations")

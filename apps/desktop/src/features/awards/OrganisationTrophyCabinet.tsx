@@ -17,7 +17,7 @@ import { Input, Textarea } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
 import { useAuth } from "../../lib/auth";
 import {
-  api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy,
+  api, ApiError, type AwardDefinition, type CabinetTrophy,
   type LinkableRecognition, type Person, type ServiceLeadershipRow,
 } from "../../lib/api";
 import { can } from "../../lib/permissions";
@@ -73,6 +73,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const [detailId, setDetailId] = useState<string | null>(null);
   // Merged clubs: optionally include predecessor orgs' award history (e.g. Moyston & Rhymney).
   const [includePredecessors, setIncludePredecessors] = useState(false);
+  const [view, setView] = useState("cabinet");
 
   const load = useCallback(() => {
     if (!w) return;
@@ -121,7 +122,22 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
 
         {error && <p className="text-sm text-danger">{error}</p>}
 
-        {trophies === null ? (
+        <div className="flex flex-wrap gap-1">
+          {[["cabinet", "Trophy Cabinet"], ["most_decorated", "Most Decorated"], ["season", "By Season"],
+            ["historical_timeline", "Timeline"]].map(([v, l]) => (
+            <button key={v} onClick={() => setView(v)}
+              className={`rounded px-2 py-1 text-xs ${view === v ? "bg-brand text-brand-foreground" : "bg-muted/30 text-muted"}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+
+        {view !== "cabinet" && (
+          <OrgViewPanel w={w} organisationId={organisationId} mode={view}
+            includePredecessors={includePredecessors} />
+        )}
+
+        {view === "cabinet" && (trophies === null ? (
           <p className="text-sm text-muted">Loading…</p>
         ) : trophies.length === 0 ? (
           <p className="text-sm text-muted">
@@ -169,7 +185,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
               </button>
             ))}
           </div>
-        )}
+        ))}
         <PremiershipCabinetSection w={w} organisationId={organisationId} />
         <ServiceLeadershipSection w={w} organisationId={organisationId} />
       </CardContent>
@@ -193,6 +209,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
       )}
       {detailId && (
         <TrophyDetailModal w={w} definitionId={detailId} canRecord={canRecord} canApprove={canApprove}
+          canHeritage={can(user, current, "heritage.manage")}
           onAddWinner={(id) => { setDetailId(null); setAddPreselect(id); setAddOpen(true); }}
           onClose={() => { setDetailId(null); load(); }} />
       )}
@@ -347,11 +364,11 @@ function RenameModal({ w, def, onClose, onDone }:
 
 // --------------------------------------------------------------------------- Trophy detail (honour board)
 
-function TrophyDetailModal({ w, definitionId, canRecord, canApprove, onAddWinner, onClose }:
-  { w: string; definitionId: string; canRecord: boolean; canApprove: boolean;
+function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canHeritage, onAddWinner, onClose }:
+  { w: string; definitionId: string; canRecord: boolean; canApprove: boolean; canHeritage: boolean;
     onAddWinner: (id: string) => void; onClose: () => void }) {
   const toast = useToast();
-  const [def, setDef] = useState<(AwardDefinition & { presentations: AwardPresentation[] }) | null>(null);
+  const [def, setDef] = useState<Awaited<ReturnType<typeof api.awardsDefinition>> | null>(null);
   const [season, setSeason] = useState("");
   const [cands, setCands] = useState<Awaited<ReturnType<typeof api.awardsCalculateCandidates>> | null>(null);
   const [calcBusy, setCalcBusy] = useState(false);
@@ -392,6 +409,9 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, onAddWinner
               </ul>
             </div>
           )}
+          <HeritageBlock w={w} definitionId={def.id}
+            story={def.heritage} canHeritage={canHeritage} onSaved={reload} />
+
           {canRecord && (def.award_kind === "statistical" || def.award_kind === "hybrid") && (
             <div className="rounded-lg border border-border p-3 space-y-2">
               <p className="text-sm font-medium">Calculate winner from a linked report</p>
@@ -852,6 +872,109 @@ function HistoricalEntryModal({ w, organisationId, onClose }:
         </div>
       </div>
     </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Heritage story
+
+function HeritageBlock({ w, definitionId, story, canHeritage, onSaved }:
+  { w: string; definitionId: string;
+    story: { brief_story: string | null; extended_story: string | null; commemorated_person: string | null;
+      relationship_type: string | null } | null; canHeritage: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [brief, setBrief] = useState(story?.brief_story ?? "");
+  const [extended, setExtended] = useState(story?.extended_story ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.awardsPutStory(w, definitionId, { brief_story: brief || undefined, extended_story: extended || undefined });
+      toast.success("Heritage story saved"); setEditing(false); onSaved();
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(false); }
+  };
+
+  const hasStory = story && (story.brief_story || story.extended_story || story.commemorated_person);
+  if (!hasStory && !canHeritage) return null;
+  return (
+    <div className="rounded-lg border border-border p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium">The Story Behind the Trophy</p>
+        {canHeritage && !editing && <Button variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}
+      </div>
+      {editing ? (
+        <div className="space-y-2">
+          <Input placeholder="Brief (cabinet caption)" value={brief} onChange={(e) => setBrief(e.target.value)} />
+          <Textarea placeholder="Extended story" rows={3} value={extended} onChange={(e) => setExtended(e.target.value)} />
+          <p className="text-[11px] text-muted">Saved as a draft (unverified). Do not record unknown facts.</p>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button disabled={busy} onClick={save}>Save</Button>
+          </div>
+        </div>
+      ) : hasStory ? (
+        <div className="text-sm text-muted">
+          {story?.commemorated_person && (
+            <p className="text-xs">In honour of <span className="font-medium">{story.commemorated_person}</span></p>
+          )}
+          {story?.brief_story && <p>{story.brief_story}</p>}
+          {story?.extended_story && <p className="mt-1 text-xs">{story.extended_story}</p>}
+        </div>
+      ) : (
+        <p className="text-xs text-muted">No story recorded.</p>
+      )}
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------------- Viewing modes
+
+function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
+  { w: string; organisationId: string; mode: string; includePredecessors: boolean }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsView>> | null>(null);
+  useEffect(() => {
+    setData(null);
+    api.awardsView(w, organisationId, mode, includePredecessors).then(setData).catch(() => setData(null));
+  }, [w, organisationId, mode, includePredecessors]);
+  if (!data) return <p className="text-sm text-muted">Loading…</p>;
+  if (mode === "most_decorated" || mode === "player") {
+    if (!data.rows?.length) return <p className="text-sm text-muted">No recipients recorded.</p>;
+    return (
+      <ol className="space-y-1 text-sm">
+        {data.rows.map((r, i) => (
+          <li key={r.person_id} className="flex justify-between border-b border-border py-1">
+            <span>{i + 1}. {r.name}</span><Badge variant="muted">{r.awards} award{r.awards === 1 ? "" : "s"}</Badge>
+          </li>
+        ))}
+      </ol>
+    );
+  }
+  if (mode === "season") {
+    if (!data.seasons?.length) return <p className="text-sm text-muted">No seasons recorded.</p>;
+    return (
+      <div className="space-y-2 text-sm">
+        {data.seasons.map((s) => (
+          <div key={s.season} className="border-b border-border pb-1">
+            <p className="font-medium">{s.season}</p>
+            {s.winners.map((wn, i) => (
+              <p key={i} className="text-xs text-muted">{wn.award_name} — {wn.recipients.filter(Boolean).join(" & ") || "—"}</p>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (!data.events?.length) return <p className="text-sm text-muted">No events recorded.</p>;
+  return (
+    <ul className="space-y-1 text-sm">
+      {data.events.map((e, i) => (
+        <li key={i} className="flex gap-2 border-b border-border py-1">
+          <span className="w-12 text-muted">{e.presentation_year ?? e.season_label ?? "—"}</span>
+          <span>{e.award_name} — {e.recipients.filter(Boolean).join(" & ") || "—"}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

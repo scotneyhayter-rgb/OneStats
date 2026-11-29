@@ -13,11 +13,12 @@ from onestats.domain.awards import (
     definitions,
     design_periods,
     designs,
+    heritage,
     historical,
     integration,
     premierships_cab,
     presentations,
 )
 
-__all__ = ["cabinet", "candidates", "definitions", "design_periods", "designs", "historical",
-           "integration", "premierships_cab", "presentations"]
+__all__ = ["cabinet", "candidates", "definitions", "design_periods", "designs", "heritage",
+           "historical", "integration", "premierships_cab", "presentations"]

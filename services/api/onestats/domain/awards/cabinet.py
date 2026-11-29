@@ -14,11 +14,15 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from onestats.domain.awards import definitions, designs, presentations
+from onestats.domain.awards import definitions, designs, heritage, presentations
 
 # Lineage edges that make the *other* organisation a predecessor whose award history a merged club may
 # display (Master Part 9: "explicitly selected predecessor orgs"; Part 4/10: continuation after merger).
 _LINEAGE = ("merger", "amalgamation", "predecessor", "successor")
+
+
+def _s(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: (str(v) if isinstance(v, UUID) else v) for k, v in d.items()}
 
 
 def _org_name(conn: Connection, org_id: UUID) -> str | None:
@@ -159,12 +163,70 @@ def person_cabinet(conn: Connection, workspace_id: UUID, person_id: UUID) -> dic
     return {"total": len(out), "by_kind": by_kind, "presentations": out}
 
 
+VIEW_MODES = ("trophy_cabinet", "honour_board", "season", "player", "historical_timeline", "most_decorated")
+
+
+def _org_set(conn: Connection, organisation_id: UUID, include_predecessors: bool) -> list[UUID]:
+    orgs = [organisation_id]
+    if include_predecessors:
+        orgs += predecessor_org_ids(conn, organisation_id)
+    return orgs
+
+
+def org_view(conn: Connection, workspace_id: UUID, organisation_id: UUID, *, mode: str = "most_decorated",
+             include_predecessors: bool = False, top: int = 20) -> dict[str, Any]:
+    """Alternate Org Trophy Cabinet viewing modes (Master §2/§9) — Season, Most Decorated and Historical
+    Timeline. (Trophy Cabinet = organisation_cabinet; Honour Board = trophy_detail per award.) Reads
+    recorded presentations only; nothing inferred."""
+    if mode not in VIEW_MODES:
+        raise ValueError("invalid_view_mode")
+    orgs = _org_set(conn, organisation_id, include_predecessors)
+
+    if mode in ("most_decorated", "player"):
+        rows = conn.execute(
+            text("SELECT r.person_id, p.display_name AS name, count(DISTINCT ap.id) AS awards "
+                 "FROM award_presentation ap "
+                 "JOIN award_presentation_recipient r ON r.award_presentation_id = ap.id "
+                 "JOIN person p ON p.id = r.person_id "
+                 "WHERE ap.workspace_id=:w AND ap.organisation_id = ANY(:orgs) "
+                 "AND ap.presentation_status='presented' "
+                 "GROUP BY r.person_id, p.display_name ORDER BY awards DESC, name LIMIT :top"),
+            {"w": workspace_id, "orgs": orgs, "top": top}).mappings().all()
+        return {"mode": mode, "rows": [{"person_id": str(r["person_id"]), "name": r["name"],
+                                        "awards": r["awards"]} for r in rows]}
+
+    # Season and timeline both walk the presentations, newest (season) or oldest (timeline) first.
+    order = "ASC" if mode == "historical_timeline" else "DESC"
+    pres = conn.execute(
+        text(f"SELECT ap.id, ap.presentation_year, ap.season_label, ap.presentation_status, "
+             f"av.official_name AS award_name, d.code AS award_code "
+             f"FROM award_presentation ap "
+             f"LEFT JOIN award_version av ON av.id = ap.award_version_id "
+             f"JOIN award_definition d ON d.id = ap.award_definition_id "
+             f"WHERE ap.workspace_id=:w AND ap.organisation_id = ANY(:orgs) "
+             f"ORDER BY ap.presentation_year {order} NULLS LAST, ap.season_label {order} NULLS LAST"),
+        {"w": workspace_id, "orgs": orgs}).mappings().all()
+    events = []
+    for r in pres:
+        d = _s(dict(r))
+        d["recipients"] = [x.get("name") for x in presentations._recipients_for(conn, r["id"])]
+        events.append(d)
+    if mode == "season":
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for e in events:
+            key = e.get("season_label") or (str(e["presentation_year"]) if e.get("presentation_year") else "Unknown")
+            grouped.setdefault(key, []).append(e)
+        return {"mode": mode, "seasons": [{"season": k, "winners": v} for k, v in grouped.items()]}
+    return {"mode": mode, "events": events}
+
+
 def trophy_detail(conn: Connection, workspace_id: UUID, definition_id: UUID) -> dict[str, Any] | None:
     d = definitions.get_definition(conn, definition_id)
     if d is None:
         return None
     d["presentations"] = presentations.list_for_definition(conn, workspace_id, definition_id)
     d["physical_trophies"] = _physical_trophies(conn, definition_id)
+    d["heritage"] = heritage.get_story(conn, workspace_id, definition_id)
     return d
 
 

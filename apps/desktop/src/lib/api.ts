@@ -2427,7 +2427,9 @@ export const api = {
   awardsDefinitions: (w: string, organisationId?: string, includeRetired = true) =>
     request<AwardDefinition[]>(`/api/v1/workspaces/${w}/awards/definitions${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
   awardsDefinition: (w: string, definitionId: string) =>
-    request<AwardDefinition & { presentations: AwardPresentation[]; physical_trophies: Record<string, unknown>[] }>(
+    request<AwardDefinition & { presentations: AwardPresentation[]; physical_trophies: Record<string, unknown>[];
+            heritage: { brief_story: string | null; extended_story: string | null; commemorated_person: string | null;
+            relationship_type: string | null; verification_status: string } | null }>(
       `/api/v1/workspaces/${w}/awards/definitions/${definitionId}`),
   awardsApplicableVersion: (w: string, definitionId: string, opts: { year?: number; season?: string } = {}) =>
     request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
@@ -2441,6 +2443,18 @@ export const api = {
       `/api/v1/workspaces/${w}/awards/premiership-cabinet${qs({ organisation_id: organisationId })}`),
   awardsPersonCabinet: (w: string, personId: string) =>
     request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
+  awardsNamedFor: (w: string, personId: string) =>
+    request<{ award_definition_id: string; current_name: string | null; relationship_type: string | null; brief_story: string | null }[]>(
+      `/api/v1/workspaces/${w}/awards/person/${personId}/awards-named-for`),
+  awardsView: (w: string, organisationId: string, mode: string, includePredecessors = false) =>
+    request<{ mode: string; rows?: { person_id: string; name: string; awards: number }[];
+              seasons?: { season: string; winners: { award_name: string | null; recipients: string[] }[] }[];
+              events?: { presentation_year: number | null; season_label: string | null; award_name: string | null; recipients: string[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/view${qs({ organisation_id: organisationId, mode, include_predecessors: includePredecessors })}`),
+  awardsGetStory: (w: string, definitionId: string) =>
+    request<Record<string, unknown> | null>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`),
+  awardsPutStory: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`, { method: "PUT", body }),
   awardsDesignPeriods: (w: string, organisationId: string) =>
     request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
   awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>
