@@ -1,6 +1,11 @@
 # Awards Centre & Trophy Cabinet — Architecture & Phased Implementation Plan
 
-**Status:** Phase 1 (Audit & Architecture) — in progress.
+**Status:** Phase 1 (Audit & Architecture) — complete. Phase 2 (Award identity foundation + Org Trophy
+Cabinet + direct admin entry) — delivered on this branch (migration `0077`, `domain/awards/*`,
+`/workspaces/{id}/awards` API, `features/awards/OrganisationTrophyCabinet.tsx` on Records &
+Achievements). Backend `pytest` green (12 award tests); migration applies & downgrades cleanly;
+frontend `tsc` + `vite build` clean. Outstanding: live in-app screenshot (needs a running current-code
+backend + sign-in), and Phases 3–11.
 **Branch:** `claude/awards-centre-foundation`.
 **Authoritative specs:** [AWARDS_CENTRE_MASTER_SPEC.md](../specifications/AWARDS_CENTRE_MASTER_SPEC.md) and
 [AWARDS_ADMIN_ENTRY_SPEC.md](../specifications/AWARDS_ADMIN_ENTRY_SPEC.md). This plan and the
@@ -187,7 +192,13 @@ Additive only. No existing verified statistics or historical records are overwri
 ## 6. Phase sequence (one PR per increment)
 
 - **Phase 1 — Audit & Architecture (this branch, docs only).** Specs stored; this plan; traceability
-  matrix. ✅ delivering now.
+  matrix. ✅ done.
+- **Phase 2 — ✅ delivered on this branch.** Migration `0077_award_identity` (6 tables + 9 permissions,
+  FORCE RLS); `domain/awards/` (definitions/versions, presentations/recipients, design-period seeding,
+  cabinet read); `/workspaces/{id}/awards` API (10 endpoints); `features/awards/OrganisationTrophyCabinet.tsx`
+  mounted on Records & Achievements with Manage Awards, the guided Add Award Winner (live historical-version
+  resolution, joint/non-playing recipients, inline person create), and clickable honour boards. 12 DB
+  tests green; migration up+down verified on a copy of the dev DB; `tsc` + `vite build` clean.
 - **Phase 2 — Award identity foundation + Organisation config + Org Trophy Cabinet (first vertical
   slice).** Migration `0077`; domain `domain/awards/*`; API `/workspaces/{id}/awards`; create / rename
   (new version) / retire definitions; effective-dated versions; create an `award_presentation` with

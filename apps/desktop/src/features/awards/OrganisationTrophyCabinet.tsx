@@ -1,0 +1,589 @@
+/**
+ * Organisation Trophy Cabinet (Awards Centre Phase 2) — rendered prominently on Records & Achievements.
+ *
+ * Displays every configured award for one organisation (current, historical, retired and renamed), each
+ * clickable to its honour board (all recorded presentations with the historically correct name). Admins
+ * manage awards and record winners directly from here (Admin §1/§3/§9) — controls are permission-gated
+ * (award.define / award.record / award.edit), on top of backend enforcement. Nothing is invented: unknown
+ * recipients / dates / versions are explicit, and when the historically applicable version is uncertain the
+ * form requires a choice rather than guessing (Admin §7).
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Card, CardContent } from "../../components/ui/card";
+import { ConfirmDialog, Modal } from "../../components/ui/dialog";
+import { Input, Textarea } from "../../components/ui/input";
+import { Select } from "../../components/ui/select";
+import { useAuth } from "../../lib/auth";
+import {
+  api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy, type Person,
+} from "../../lib/api";
+import { can } from "../../lib/permissions";
+import { useToast } from "../../lib/toast";
+import { useWorkspace } from "../../lib/workspace-context";
+
+const KINDS = [
+  ["non_statistical", "Non-statistical"], ["statistical", "Statistical"],
+  ["hybrid", "Hybrid"], ["service", "Service"],
+];
+const DET_METHODS = [
+  ["committee", "Committee-selected"], ["voting", "Voting"], ["points", "Points"],
+  ["statistical", "Statistical"], ["hybrid", "Hybrid"], ["historical_record", "Historical record"],
+  ["other", "Other"],
+];
+const DATE_PRECISION = [
+  ["year", "Year only"], ["season", "Cricket season"], ["exact", "Exact date"],
+  ["approx", "Approximate"], ["unknown", "Unknown"],
+];
+const RECIPIENT_TYPES = [
+  ["player", "Player"], ["former_player", "Former player"], ["administrator", "Administrator"],
+  ["volunteer", "Volunteer"], ["coach", "Coach"], ["umpire", "Umpire"], ["scorer", "Scorer"],
+  ["life_member", "Life Member"], ["honorary_member", "Honorary Member"],
+  ["contributor", "Contributor"], ["other", "Other"],
+];
+const VERIFICATION = [
+  ["unverified", "Unverified"], ["supported", "Supported"], ["verified", "Verified"],
+  ["disputed", "Disputed"], ["corrected", "Corrected"],
+];
+
+function msg(e: unknown): string {
+  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
+}
+
+export function OrganisationTrophyCabinet({ organisationId, organisationName }:
+  { organisationId: string; organisationName?: string }) {
+  const { current } = useWorkspace();
+  const { user } = useAuth();
+  const toast = useToast();
+  const w = current?.id;
+  const canDefine = can(user, current, "award.define");
+  const canRecord = can(user, current, "award.record");
+
+  const [trophies, setTrophies] = useState<CabinetTrophy[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addPreselect, setAddPreselect] = useState<string | undefined>();
+  const [detailId, setDetailId] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    if (!w) return;
+    api.awardsCabinet(w, organisationId)
+      .then((t) => { setTrophies(t); setError(null); })
+      .catch((e) => { setError(msg(e)); setTrophies([]); });
+  }, [w, organisationId]);
+
+  useEffect(load, [load]);
+
+  if (!w) return null;
+
+  return (
+    <Card>
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold">Organisation Trophy Cabinet</h2>
+            <p className="text-sm text-muted">
+              {organisationName ? `${organisationName} — ` : ""}current, historical and renamed awards.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {canRecord && (
+              <Button onClick={() => { setAddPreselect(undefined); setAddOpen(true); }}>
+                Add Award Winner
+              </Button>
+            )}
+            {canDefine && (
+              <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Awards</Button>
+            )}
+          </div>
+        </div>
+
+        {error && <p className="text-sm text-danger">{error}</p>}
+
+        {trophies === null ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : trophies.length === 0 ? (
+          <p className="text-sm text-muted">
+            No awards configured yet.{canDefine ? " Use “Manage Awards” to add the first one." : ""}
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {trophies.map((t) => (
+              <button key={t.id} onClick={() => setDetailId(t.id)}
+                className="rounded-lg border border-border bg-surface p-3 text-left transition hover:border-brand">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-medium">{t.current_name ?? t.code}</span>
+                  {t.status === "retired" && <Badge variant="muted">Retired</Badge>}
+                </div>
+                {t.renamed && (
+                  <p className="mt-0.5 text-xs text-muted">
+                    formerly {t.historical_names.filter((n) => n !== t.current_name).join(", ")}
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-1">
+                  <Badge variant="outline">{t.award_kind.replace("_", "-")}</Badge>
+                  <Badge variant="muted">{t.presentation_count} recorded</Badge>
+                </div>
+                {t.latest && (
+                  <p className="mt-2 text-xs text-muted">
+                    Latest {t.latest.presentation_year ?? t.latest.season_label ?? ""}:{" "}
+                    {t.latest.presentation_status === "presented"
+                      ? (t.latest.recipients.filter(Boolean).join(" & ") || "—")
+                      : t.latest.presentation_status.replace("_", " ")}
+                  </p>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </CardContent>
+
+      {manageOpen && (
+        <ManageAwardsModal w={w} organisationId={organisationId}
+          onClose={() => { setManageOpen(false); load(); }} />
+      )}
+      {addOpen && (
+        <AddAwardWinnerModal w={w} organisationId={organisationId} preselectDefinitionId={addPreselect}
+          onClose={() => { setAddOpen(false); load(); }}
+          onSaved={() => toast.success("Award winner recorded")} />
+      )}
+      {detailId && (
+        <TrophyDetailModal w={w} definitionId={detailId} canRecord={canRecord}
+          onAddWinner={(id) => { setDetailId(null); setAddPreselect(id); setAddOpen(true); }}
+          onClose={() => { setDetailId(null); load(); }} />
+      )}
+    </Card>
+  );
+}
+
+// --------------------------------------------------------------------------- Manage Awards
+
+function ManageAwardsModal({ w, organisationId, onClose }:
+  { w: string; organisationId: string; onClose: () => void }) {
+  const toast = useToast();
+  const [defs, setDefs] = useState<AwardDefinition[]>([]);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState("non_statistical");
+  const [classification, setClassification] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState<AwardDefinition | null>(null);
+  const [retiring, setRetiring] = useState<AwardDefinition | null>(null);
+
+  const load = useCallback(() => {
+    api.awardsDefinitions(w, organisationId).then(setDefs).catch((e) => toast.error(msg(e)));
+  }, [w, organisationId]);
+  useEffect(load, [load]);
+
+  const create = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      await api.awardsCreateDefinition(w, {
+        organisation_id: organisationId, official_name: name.trim(), award_kind: kind,
+        statistical_classification: classification.trim() || undefined,
+      });
+      setName(""); setClassification(""); toast.success("Award created"); load();
+    } catch (e) { toast.error(msg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open title="Manage Awards" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="rounded-lg border border-border p-3 space-y-2">
+          <p className="text-sm font-medium">New award</p>
+          <Input placeholder="Official name (e.g. Best &amp; Fairest)" value={name}
+            onChange={(e) => setName(e.target.value)} />
+          <div className="flex gap-2">
+            <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+              {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+            <Input placeholder="Statistical classification (optional)" value={classification}
+              onChange={(e) => setClassification(e.target.value)} />
+          </div>
+          <Button onClick={create} disabled={busy || !name.trim()}>Create award</Button>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Existing awards ({defs.length})</p>
+          {defs.length === 0 && <p className="text-sm text-muted">None yet.</p>}
+          {defs.map((d) => (
+            <div key={d.id} className="flex items-center justify-between gap-2 rounded border border-border p-2">
+              <div>
+                <span className="font-medium">{d.current_name}</span>
+                {d.versions.length > 1 && (
+                  <span className="ml-1 text-xs text-muted">({d.versions.length} versions)</span>
+                )}
+                {d.status === "retired" && <Badge variant="muted" className="ml-2">Retired</Badge>}
+              </div>
+              <div className="flex gap-1">
+                <Button variant="ghost" onClick={() => setRenaming(d)}>Rename</Button>
+                {d.status !== "retired" && (
+                  <Button variant="ghost" onClick={() => setRetiring(d)}>Retire</Button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {renaming && (
+        <RenameModal w={w} def={renaming} onClose={() => setRenaming(null)}
+          onDone={() => { setRenaming(null); load(); }} />
+      )}
+      {retiring && (
+        <ConfirmDialog open title="Retire award"
+          description={`Retire “${retiring.current_name}”? Its history is preserved; it can be reactivated.`}
+          confirmLabel="Retire"
+          onCancel={() => setRetiring(null)}
+          onConfirm={async () => {
+            try { await api.awardsRetireDefinition(w, retiring.id, {}); toast.success("Award retired"); }
+            catch (e) { toast.error(msg(e)); }
+            setRetiring(null); load();
+          }} />
+      )}
+    </Modal>
+  );
+}
+
+function RenameModal({ w, def, onClose, onDone }:
+  { w: string; def: AwardDefinition; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [fromSeason, setFromSeason] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal open title={`Rename “${def.current_name}”`} onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">
+          Creates a new historical version. Earlier winners keep the previous name.
+        </p>
+        <Input placeholder="New official name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Input placeholder="Effective from season (e.g. 2015) — optional" value={fromSeason}
+          onChange={(e) => setFromSeason(e.target.value)} />
+        <Button disabled={busy || !name.trim()} onClick={async () => {
+          setBusy(true);
+          try {
+            await api.awardsAddVersion(w, def.id, {
+              official_name: name.trim(), effective_from_season: fromSeason.trim() || undefined,
+            });
+            toast.success("Award renamed (new version)"); onDone();
+          } catch (e) { toast.error(msg(e)); setBusy(false); }
+        }}>Save new name</Button>
+      </div>
+    </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Trophy detail (honour board)
+
+function TrophyDetailModal({ w, definitionId, canRecord, onAddWinner, onClose }:
+  { w: string; definitionId: string; canRecord: boolean; onAddWinner: (id: string) => void;
+    onClose: () => void }) {
+  const toast = useToast();
+  const [def, setDef] = useState<(AwardDefinition & { presentations: AwardPresentation[] }) | null>(null);
+  useEffect(() => {
+    api.awardsDefinition(w, definitionId).then(setDef).catch((e) => toast.error(msg(e)));
+  }, [w, definitionId]);
+
+  return (
+    <Modal open title={def?.current_name ?? "Trophy"} onClose={onClose}>
+      {!def ? <p className="text-sm text-muted">Loading…</p> : (
+        <div className="space-y-4">
+          {def.versions.length > 1 && (
+            <div>
+              <p className="text-sm font-medium">Historical names</p>
+              <ul className="mt-1 space-y-0.5 text-sm text-muted">
+                {def.versions.map((v) => (
+                  <li key={v.id}>
+                    {v.official_name}
+                    {v.effective_from_season || v.effective_to_season
+                      ? ` (${v.effective_from_season ?? "?"}–${v.effective_to_season ?? "present"})` : ""}
+                    {v.status === "active" && " — current"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">Honour board ({def.presentations.length})</p>
+            {canRecord && <Button onClick={() => onAddWinner(def.id)}>Add winner</Button>}
+          </div>
+          {def.presentations.length === 0 ? (
+            <p className="text-sm text-muted">No recipients recorded yet.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="text-left text-muted">
+                <tr><th className="py-1">Year</th><th>Award name</th><th>Recipient(s)</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                {def.presentations.map((p) => (
+                  <tr key={p.id} className="border-t border-border">
+                    <td className="py-1">{p.presentation_year ?? p.season_label ?? "—"}</td>
+                    <td>{p.version_name ?? def.current_name}</td>
+                    <td>
+                      {p.presentation_status === "presented"
+                        ? (p.recipients.map((r) => r.name).filter(Boolean).join(" & ") || "—")
+                        : <span className="text-muted">{p.presentation_status.replace("_", " ")}</span>}
+                    </td>
+                    <td><Badge variant={p.verification_status === "verified" ? "success" : "muted"}>
+                      {p.verification_status}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Add Award Winner
+
+interface RecipientDraft { person: Person | null; recipient_type: string; role: string; }
+
+function AddAwardWinnerModal({ w, organisationId, preselectDefinitionId, onClose, onSaved }:
+  { w: string; organisationId: string; preselectDefinitionId?: string; onClose: () => void;
+    onSaved: () => void }) {
+  const toast = useToast();
+  const [defs, setDefs] = useState<AwardDefinition[]>([]);
+  const [definitionId, setDefinitionId] = useState(preselectDefinitionId ?? "");
+  const [year, setYear] = useState("");
+  const [seasonLabel, setSeasonLabel] = useState("");
+  const [datePrecision, setDatePrecision] = useState("year");
+  const [detMethod, setDetMethod] = useState("committee");
+  const [citation, setCitation] = useState("");
+  const [reason, setReason] = useState("");
+  const [verification, setVerification] = useState("unverified");
+  const [publicVisible, setPublicVisible] = useState(false);
+  const [status, setStatus] = useState("presented");
+  const [recipients, setRecipients] = useState<RecipientDraft[]>([{ person: null, recipient_type: "player", role: "recipient" }]);
+  const [versionId, setVersionId] = useState<string | undefined>();
+  const [versionHint, setVersionHint] = useState<string | null>(null);
+  const [needVersionChoice, setNeedVersionChoice] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.awardsDefinitions(w, organisationId, false).then(setDefs).catch((e) => toast.error(msg(e)));
+  }, [w, organisationId]);
+
+  const selectedDef = useMemo(() => defs.find((d) => d.id === definitionId), [defs, definitionId]);
+
+  // Resolve the historically applicable version for the chosen year (Admin §7).
+  useEffect(() => {
+    setVersionId(undefined); setNeedVersionChoice(false); setVersionHint(null);
+    if (!definitionId) return;
+    const y = year ? Number(year) : undefined;
+    api.awardsApplicableVersion(w, definitionId, { year: y, season: seasonLabel || undefined })
+      .then((res) => {
+        if (res.certain && res.version) {
+          setVersionId(res.version.id);
+          setVersionHint(`Applies as “${res.version.official_name}”.`);
+        } else if (res.candidates.length > 1) {
+          setNeedVersionChoice(true);
+          setVersionHint("The applicable version is uncertain — choose one.");
+        }
+      }).catch(() => undefined);
+  }, [w, definitionId, year, seasonLabel]);
+
+  const withPresented = status === "presented";
+
+  const save = async () => {
+    if (!definitionId) { toast.error("Choose an award"); return; }
+    const payloadRecipients = withPresented
+      ? recipients.filter((r) => r.person).map((r, i) => ({
+          person_id: r.person!.id, recipient_type: r.recipient_type,
+          role: i === 0 ? "recipient" : "joint_recipient", sort_order: i,
+        }))
+      : [];
+    if (withPresented && payloadRecipients.length === 0) { toast.error("Select at least one recipient"); return; }
+    setBusy(true);
+    try {
+      await api.awardsCreatePresentation(w, {
+        organisation_id: organisationId, award_definition_id: definitionId,
+        award_version_id: versionId,
+        recipients: payloadRecipients,
+        presentation_year: year ? Number(year) : undefined,
+        season_label: seasonLabel.trim() || undefined,
+        date_precision: datePrecision,
+        determination_method: detMethod,
+        citation: citation.trim() || undefined,
+        reason: reason.trim() || undefined,
+        verification_status: verification,
+        public_visible: publicVisible,
+        presentation_status: status,
+      });
+      onSaved(); onClose();
+    } catch (e) {
+      const m = msg(e);
+      if (m === "version_uncertain") { setNeedVersionChoice(true); setVersionHint("Choose the applicable version."); }
+      else toast.error(m);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open title="Add Award Winner" onClose={onClose}>
+      <div className="space-y-3">
+        <Field label="Award">
+          <Select value={definitionId} onChange={(e) => setDefinitionId(e.target.value)}>
+            <option value="">Select an award…</option>
+            {defs.map((d) => <option key={d.id} value={d.id}>{d.current_name}</option>)}
+          </Select>
+        </Field>
+
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Presentation year"><Input type="number" value={year}
+            onChange={(e) => setYear(e.target.value)} placeholder="e.g. 2015" /></Field>
+          <Field label="Season (optional)"><Input value={seasonLabel}
+            onChange={(e) => setSeasonLabel(e.target.value)} placeholder="e.g. 2014/15" /></Field>
+        </div>
+
+        {versionHint && (
+          <p className={`text-xs ${needVersionChoice ? "text-warning" : "text-muted"}`}>{versionHint}</p>
+        )}
+        {needVersionChoice && selectedDef && (
+          <Field label="Applicable historical version">
+            <Select value={versionId ?? ""} onChange={(e) => setVersionId(e.target.value || undefined)}>
+              <option value="">Choose…</option>
+              {selectedDef.versions.map((v) => <option key={v.id} value={v.id}>{v.official_name}</option>)}
+            </Select>
+          </Field>
+        )}
+
+        <Field label="Determination method">
+          <Select value={detMethod} onChange={(e) => setDetMethod(e.target.value)}>
+            {DET_METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </Select>
+        </Field>
+
+        <Field label="Outcome">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="presented">Presented to a recipient</option>
+            <option value="not_presented">Not presented this year</option>
+            <option value="unknown_recipient">Recipient unknown</option>
+            <option value="disputed">Disputed</option>
+          </Select>
+        </Field>
+
+        {withPresented && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Recipient(s)</p>
+            {recipients.map((r, i) => (
+              <RecipientRow key={i} w={w} draft={r} isFirst={i === 0}
+                onChange={(d) => setRecipients((prev) => prev.map((x, j) => (j === i ? d : x)))}
+                onRemove={recipients.length > 1 ? () => setRecipients((prev) => prev.filter((_, j) => j !== i)) : undefined} />
+            ))}
+            <Button variant="ghost"
+              onClick={() => setRecipients((prev) => [...prev, { person: null, recipient_type: "player", role: "joint_recipient" }])}>
+              + Add joint recipient
+            </Button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Date precision">
+            <Select value={datePrecision} onChange={(e) => setDatePrecision(e.target.value)}>
+              {DATE_PRECISION.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+          </Field>
+          <Field label="Verification">
+            <Select value={verification} onChange={(e) => setVerification(e.target.value)}>
+              {VERIFICATION.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+          </Field>
+        </div>
+
+        <Field label="Citation (optional)">
+          <Input value={citation} onChange={(e) => setCitation(e.target.value)} />
+        </Field>
+        <Field label="Reason / notes (optional)">
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} />
+        </Field>
+
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={publicVisible} onChange={(e) => setPublicVisible(e.target.checked)} />
+          Eligible for public website (not published automatically)
+        </label>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={save} disabled={busy || !definitionId}>Record winner</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-sm text-muted">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function RecipientRow({ w, draft, isFirst, onChange, onRemove }:
+  { w: string; draft: RecipientDraft; isFirst: boolean; onChange: (d: RecipientDraft) => void;
+    onRemove?: () => void }) {
+  const toast = useToast();
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Person[]>([]);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (query.trim().length < 2) { setResults([]); return; }
+    const t = setTimeout(() => {
+      api.listPeople(w, { search: query.trim() })
+        .then((rows) => setResults(rows.slice(0, 8))).catch(() => setResults([]));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [w, query]);
+
+  const createPerson = async () => {
+    if (query.trim().length < 2) return;
+    try {
+      const created = await api.createPerson(w, { display_name: query.trim() }) as { id: string; display_name: string };
+      onChange({ ...draft, person: { id: created.id, display_name: created.display_name } as Person });
+      setOpen(false); setQuery(""); toast.success("Person created");
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); }
+  };
+
+  return (
+    <div className="rounded border border-border p-2 space-y-2">
+      <div className="flex items-center gap-2">
+        {draft.person ? (
+          <span className="flex-1 text-sm">{draft.person.display_name}</span>
+        ) : (
+          <div className="relative flex-1">
+            <Input placeholder="Search person…" value={query}
+              onFocus={() => setOpen(true)} onChange={(e) => { setQuery(e.target.value); setOpen(true); }} />
+            {open && query.trim().length >= 2 && (
+              <div className="absolute z-10 mt-1 w-full rounded border border-border bg-surface shadow">
+                {results.map((p) => (
+                  <button key={p.id} className="block w-full px-2 py-1 text-left text-sm hover:bg-muted/20"
+                    onClick={() => { onChange({ ...draft, person: p }); setOpen(false); setQuery(""); }}>
+                    {p.display_name}
+                  </button>
+                ))}
+                <button className="block w-full px-2 py-1 text-left text-sm text-brand hover:bg-muted/20"
+                  onClick={createPerson}>+ Create “{query.trim()}” as a new person</button>
+              </div>
+            )}
+          </div>
+        )}
+        {draft.person && (
+          <Button variant="ghost" onClick={() => onChange({ ...draft, person: null })}>Change</Button>
+        )}
+        {onRemove && <Button variant="ghost" onClick={onRemove}>Remove</Button>}
+      </div>
+      <Select value={draft.recipient_type} onChange={(e) => onChange({ ...draft, recipient_type: e.target.value })}>
+        {RECIPIENT_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </Select>
+      {!isFirst && <span className="text-xs text-muted">Joint recipient</span>}
+    </div>
+  );
+}

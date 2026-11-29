@@ -1501,6 +1501,103 @@ export interface IdentityReviewRow {
   created_at: string | null;
 }
 
+// --- Awards Centre & Trophy Cabinet (Phase 2) ---
+export interface AwardVersion {
+  id: string;
+  award_definition_id: string;
+  official_name: string;
+  short_name: string | null;
+  sponsor: string | null;
+  determination_method: string | null;
+  qualification_criteria: string | null;
+  applicable_grade_scope: string | null;
+  effective_from_season: string | null;
+  effective_from_date: string | null;
+  effective_to_season: string | null;
+  effective_to_date: string | null;
+  precision: string;
+  status: string;
+  sort_order: number | null;
+}
+export interface AwardDefinition {
+  id: string;
+  organisation_id: string;
+  code: string;
+  award_kind: string;
+  statistical_classification: string | null;
+  status: string;
+  commenced_season: string | null;
+  commenced_date: string | null;
+  retired_season: string | null;
+  notes: string | null;
+  current_name: string | null;
+  versions: AwardVersion[];
+}
+export interface AwardRecipient {
+  id?: string;
+  person_id?: string | null;
+  team_id?: string | null;
+  organisation_id?: string | null;
+  recipient_type: string;
+  role: string;
+  sort_order?: number | null;
+  name?: string | null;
+}
+export interface AwardPresentation {
+  id: string;
+  organisation_id: string;
+  award_definition_id: string;
+  award_version_id: string | null;
+  version_name?: string | null;
+  season_label: string | null;
+  presentation_year: number | null;
+  presentation_date: string | null;
+  date_precision: string;
+  determination_method: string;
+  reason: string | null;
+  citation: string | null;
+  statistical_achievement: string | null;
+  presentation_status: string;
+  verification_status: string;
+  public_visible: boolean;
+  notes: string | null;
+  recipients: AwardRecipient[];
+}
+export interface CabinetTrophy {
+  id: string;
+  code: string;
+  organisation_id: string;
+  award_kind: string;
+  statistical_classification: string | null;
+  status: string;
+  current_name: string | null;
+  historical_names: string[];
+  renamed: boolean;
+  version_count: number;
+  presentation_count: number;
+  latest: {
+    presentation_year: number | null;
+    season_label: string | null;
+    version_name: string | null;
+    presentation_status: string;
+    recipients: (string | null)[];
+  } | null;
+}
+export interface DesignPeriod {
+  id: string;
+  organisation_id: string;
+  name: string;
+  start_year: number | null;
+  end_year: number | null;
+  sort_order: number;
+  source: string;
+}
+export interface ApplicableVersion {
+  version: AwardVersion | null;
+  certain: boolean;
+  candidates: AwardVersion[];
+}
+
 export const api = {
   baseUrl: getApiBase(),
   health: () => request<{ status: string; version: string; env: string }>("/api/v1/health", { auth: false }),
@@ -2258,6 +2355,37 @@ export const api = {
     if (!resp.ok) throw new ApiError(`Record book export failed (${resp.status})`, resp.status);
     return URL.createObjectURL(await resp.blob());
   },
+
+  // --- Awards Centre & Trophy Cabinet (Phase 2) ---
+  awardsCabinet: (w: string, organisationId: string, includeRetired = true) =>
+    request<CabinetTrophy[]>(`/api/v1/workspaces/${w}/awards/cabinet${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
+  awardsDefinitions: (w: string, organisationId?: string, includeRetired = true) =>
+    request<AwardDefinition[]>(`/api/v1/workspaces/${w}/awards/definitions${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
+  awardsDefinition: (w: string, definitionId: string) =>
+    request<AwardDefinition & { presentations: AwardPresentation[]; physical_trophies: Record<string, unknown>[] }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}`),
+  awardsApplicableVersion: (w: string, definitionId: string, opts: { year?: number; season?: string } = {}) =>
+    request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
+  awardsPresentations: (w: string, opts: { definition_id?: string; person_id?: string }) =>
+    request<AwardPresentation[]>(`/api/v1/workspaces/${w}/awards/presentations${qs(opts)}`),
+  awardsDesignPeriods: (w: string, organisationId: string) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
+  awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions`, { method: "POST", body }),
+  awardsUpdateDefinition: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}`, { method: "PATCH", body }),
+  awardsAddVersion: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
+  awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsSeedDesignPeriods: (w: string, body: { organisation_id: string; force?: boolean }) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods/seed`, { method: "POST", body }),
+  awardsCreatePresentation: (w: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/presentations`, { method: "POST", body }),
+  awardsUpdatePresentation: (w: string, presentationId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/presentations/${presentationId}`, { method: "PATCH", body }),
+  awardsWithdrawPresentation: (w: string, presentationId: string, reason?: string) =>
+    request<void>(`/api/v1/workspaces/${w}/awards/presentations/${presentationId}${qs({ reason })}`, { method: "DELETE" }),
 
   // --- Phase 6: matches ---
   listMatches: (

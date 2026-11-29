@@ -1,0 +1,245 @@
+"""Awards Centre & Trophy Cabinet — domain tests (Phase 2).
+
+Rolled back per test; skipped without a live DB; runs under FORCE RLS via ``set_workspace``. Proves the
+canonical award-identity model and its honesty guarantees: a permanent identity across renames, correct
+historical-name resolution, joint/team/non-playing recipients, year-only and unknown dates, unknown /
+not-presented states, workspace isolation, idempotent design-period seeding, and audited corrections.
+"""
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import create_engine, text
+
+from onestats.core.config import get_settings
+from onestats.db.workspace import set_workspace
+from onestats.domain import organisations, people, teams
+from onestats.domain.awards import cabinet, definitions, design_periods, presentations
+
+settings = get_settings()
+pytestmark = pytest.mark.skipif(not settings.db_configured, reason="no live database credential configured")
+ACTOR = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture
+def conn():
+    eng = create_engine(settings.database_url, future=True)
+    with eng.connect() as c:
+        trans = c.begin()
+        try:
+            yield c
+        finally:
+            trans.rollback()
+    eng.dispose()
+
+
+def _ws(conn, name):
+    wid = conn.execute(text("INSERT INTO workspace(name, type) VALUES (:n,'club') RETURNING id"),
+                       {"n": name}).scalar_one()
+    conn.execute(text("INSERT INTO app_user(id, username) VALUES (:a,:u) ON CONFLICT (id) DO NOTHING"),
+                 {"a": ACTOR, "u": f"actor-{name}"})
+    set_workspace(conn, wid)
+    return wid
+
+
+def _org(conn, wid, name="Fictional CC"):
+    return organisations.create_organisation(conn, wid, ACTOR, name=name)
+
+
+# --------------------------------------------------------------------------- identity & versioning
+
+def test_award_identity_is_permanent_across_rename(conn):
+    """M-§1.a/c: renaming creates a NEW version; the definition id never changes; both names persist."""
+    wid = _ws(conn, "AW IDENTITY")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Batting Average Award", award_kind="statistical",
+                                      statistical_classification="batting_average")
+    did = d["id"]
+    assert d["current_name"] == "Batting Average Award"
+    # Rename (2015) — a new version, old one superseded.
+    definitions.add_version(conn, wid, ACTOR, did, official_name="Terry Bond Batting Average Trophy",
+                            effective_from_season="2015")
+    again = definitions.get_definition(conn, did)
+    assert again["id"] == did                                   # identity unchanged
+    assert again["current_name"] == "Terry Bond Batting Average Trophy"
+    names = [v["official_name"] for v in again["versions"]]
+    assert names == ["Batting Average Award", "Terry Bond Batting Average Trophy"]  # both retained
+    assert again["statistical_classification"] == "batting_average"  # classification separate from name
+
+
+def test_unknowns_stay_null_not_invented(conn):
+    """M-§1.d: unconfirmed details are NOT invented."""
+    wid = _ws(conn, "AW UNKNOWN")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Mystery Award")
+    assert d["commenced_date"] is None and d["commenced_season"] is None
+    assert d["commenced_precision"] == "unknown"
+
+
+def test_historical_version_resolution(conn):
+    """M-§1.c / AT-10: the historically applicable version resolves by year."""
+    wid = _ws(conn, "AW RESOLVE")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Batting Average Award",
+                                      effective_to_season="2014")
+    did = d["id"]
+    definitions.add_version(conn, wid, ACTOR, did, official_name="Terry Bond Batting Average Trophy",
+                            effective_from_season="2015")
+    old = definitions.applicable_version(conn, did, year=2008)
+    new = definitions.applicable_version(conn, did, year=2019)
+    assert old["certain"] and old["version"]["official_name"] == "Batting Average Award"
+    assert new["certain"] and new["version"]["official_name"] == "Terry Bond Batting Average Trophy"
+
+
+def test_presentation_keeps_historical_name(conn):
+    """A 2008 presentation shows the OLD name even after the 2015 rename (honour board correctness)."""
+    wid = _ws(conn, "AW HIST NAME")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Batting Average Award", effective_to_season="2014")
+    did = d["id"]
+    p = people.create_person(conn, wid, ACTOR, display_name="Olde Timer")
+    pres = presentations.create_presentation(
+        conn, wid, ACTOR, organisation_id=oid, award_definition_id=did, presentation_year=2008,
+        date_precision="year", recipients=[{"person_id": p}])
+    definitions.add_version(conn, wid, ACTOR, did, official_name="Terry Bond Batting Average Trophy",
+                            effective_from_season="2015")
+    board = presentations.list_for_definition(conn, wid, did)
+    row = next(b for b in board if b["id"] == pres["id"])
+    assert row["version_name"] == "Batting Average Award"       # not retroactively renamed
+    assert row["recipients"][0]["name"] == "Olde Timer"
+
+
+def test_version_uncertain_requires_review(conn):
+    """A-§7: when the applicable version is ambiguous, creation refuses to guess."""
+    wid = _ws(conn, "AW UNCERTAIN")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="A")
+    did = d["id"]
+    definitions.add_version(conn, wid, ACTOR, did, official_name="B")  # no effective dates → ambiguous
+    p = people.create_person(conn, wid, ACTOR, display_name="Who")
+    with pytest.raises(ValueError, match="version_uncertain"):
+        presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                           recipients=[{"person_id": p}])
+
+
+# --------------------------------------------------------------------------- recipients
+
+def test_joint_team_and_nonplaying_recipients(conn):
+    """AT-6/AT-13 / A-§4: joint, team, organisation and non-playing recipients."""
+    wid = _ws(conn, "AW RECIPIENTS")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Best Club Person")
+    did = d["id"]
+    a = people.create_person(conn, wid, ACTOR, display_name="Vol Unteer")
+    b = people.create_person(conn, wid, ACTOR, display_name="Co Winner")
+    pres = presentations.create_presentation(
+        conn, wid, ACTOR, organisation_id=oid, award_definition_id=did, presentation_year=2020,
+        determination_method="committee",
+        recipients=[{"person_id": a, "recipient_type": "volunteer", "role": "recipient"},
+                    {"person_id": b, "recipient_type": "administrator", "role": "joint_recipient"}])
+    got = presentations.get_presentation(conn, pres["id"])
+    assert {r["name"] for r in got["recipients"]} == {"Vol Unteer", "Co Winner"}
+    assert {r["role"] for r in got["recipients"]} == {"recipient", "joint_recipient"}
+
+    tid = teams.create_team(conn, wid, ACTOR, organisation_id=oid, name="First XI")
+    team_pres = presentations.create_presentation(
+        conn, wid, ACTOR, organisation_id=oid, award_definition_id=did, presentation_year=2021,
+        recipients=[{"team_id": tid, "recipient_type": "team"}])
+    assert presentations.get_presentation(conn, team_pres["id"])["recipients"][0]["name"] == "First XI"
+
+
+def test_recipient_requires_exactly_one_entity(conn):
+    wid = _ws(conn, "AW ENTITY")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="X")
+    with pytest.raises(ValueError, match="recipient_needs_exactly_one_entity"):
+        presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid,
+                                           award_definition_id=d["id"], presentation_year=2020,
+                                           recipients=[{}])
+
+
+def test_year_only_and_unknown_recipient_states(conn):
+    """AT-12 (year-only) and the unknown-recipient / not-presented states with no recipients."""
+    wid = _ws(conn, "AW STATES")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Perpetual")
+    did = d["id"]
+    p = people.create_person(conn, wid, ACTOR, display_name="Year Only")
+    yp = presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                           presentation_year=1975, date_precision="year",
+                                           recipients=[{"person_id": p}])
+    assert yp["presentation_year"] == 1975 and yp["date_precision"] == "year"
+    unk = presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                            presentation_year=1976, date_precision="year",
+                                            presentation_status="unknown_recipient", recipients=[])
+    assert unk["presentation_status"] == "unknown_recipient" and unk["recipients"] == []
+    with pytest.raises(ValueError, match="recipient_required"):
+        presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                           presentation_year=1977, recipients=[])
+
+
+# --------------------------------------------------------------------------- corrections
+
+def test_correct_and_withdraw_presentation(conn):
+    """AT-16 / A-§11: correction replaces recipients; withdrawal removes the record (both audited)."""
+    wid = _ws(conn, "AW CORRECT")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Coach's Award")
+    did = d["id"]
+    wrong = people.create_person(conn, wid, ACTOR, display_name="Wrong Name")
+    right = people.create_person(conn, wid, ACTOR, display_name="Right Name")
+    pres = presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                             presentation_year=2019, recipients=[{"person_id": wrong}])
+    fixed = presentations.update_presentation(conn, wid, ACTOR, pres["id"], reason="wrong recipient",
+                                              verification_status="corrected",
+                                              recipients=[{"person_id": right}])
+    assert fixed["recipients"][0]["name"] == "Right Name" and fixed["verification_status"] == "corrected"
+    n_audit = conn.execute(text("SELECT count(*) FROM audit_log WHERE entity_id=:e"),
+                           {"e": pres["id"]}).scalar_one()
+    assert n_audit >= 2
+    presentations.withdraw_presentation(conn, wid, ACTOR, pres["id"], reason="duplicate")
+    assert presentations.get_presentation(conn, pres["id"]) is None
+
+
+# --------------------------------------------------------------------------- design periods
+
+def test_seed_design_periods_idempotent(conn):
+    """M-§1.e: nine defaults; seeding twice does not duplicate."""
+    wid = _ws(conn, "AW PERIODS")
+    oid = _org(conn, wid)
+    first = design_periods.seed_default_periods(conn, wid, ACTOR, oid)
+    assert len(first) == 9 and first[0]["name"] == "Before 1850" and first[-1]["name"] == "2015 onwards"
+    again = design_periods.seed_default_periods(conn, wid, ACTOR, oid)
+    assert len(again) == 9                                       # idempotent
+    assert design_periods.period_for_year(first, 2010)["name"] == "2000–2014"
+    assert design_periods.period_for_year(first, 2024)["name"] == "2015 onwards"
+
+
+# --------------------------------------------------------------------------- cabinet + isolation
+
+def test_cabinet_shows_both_names_and_renamed_flag(conn):
+    wid = _ws(conn, "AW CABINET")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Batting Average Award", effective_to_season="2014")
+    definitions.add_version(conn, wid, ACTOR, d["id"], official_name="Terry Bond Batting Average Trophy",
+                            effective_from_season="2015")
+    rows = cabinet.organisation_cabinet(conn, wid, oid)
+    row = next(r for r in rows if r["id"] == d["id"])
+    assert row["renamed"] is True
+    assert "Batting Average Award" in row["historical_names"]
+    assert "Terry Bond Batting Average Trophy" in row["historical_names"]
+    assert row["current_name"] == "Terry Bond Batting Average Trophy"
+
+
+def test_workspace_isolation(conn):
+    """AT-21: an award in one workspace is invisible from another (FORCE RLS)."""
+    wid_a = _ws(conn, "AW WS A")
+    oid_a = _org(conn, wid_a, "Org A")
+    d = definitions.create_definition(conn, wid_a, ACTOR, organisation_id=oid_a, official_name="Secret Award")
+    assert definitions.list_definitions(conn, wid_a) != []
+    wid_b = _ws(conn, "AW WS B")                                 # switches the RLS GUC to B
+    assert definitions.list_definitions(conn, wid_b) == []       # cannot see A's award
+    assert definitions.get_definition(conn, d["id"]) is None
