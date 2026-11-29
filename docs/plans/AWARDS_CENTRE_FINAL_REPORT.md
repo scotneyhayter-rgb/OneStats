@@ -10,8 +10,9 @@ A working, tested Awards Centre foundation across the full stack: the canonical 
 ("one award, many historical versions"), direct administrative award entry, bulk historical entry,
 existing-recognition integration, Player/Person and Organisation Trophy Cabinets, a trophy design
 library with honest placeholder artwork, award-winner calculation over the existing report engine,
-a Premiership Cabinet, Trophy Heritage Stories, cabinet viewing modes, and public-export preparation.
-Four additive migrations (`0077`–`0080`), all FORCE-RLS; **27 award domain tests pass**; the **full
+a Premiership Cabinet, Trophy Heritage Stories, cabinet viewing modes, the award lifecycle (rename vs
+in-place correction), immutable official decision snapshots, and public-export preparation.
+Six additive migrations (`0077`–`0082`), all FORCE-RLS; **29 award domain tests pass**; the **full
 backend suite is green except one pre-existing failure** unrelated to this work
 (`test_workspaces::test_create_and_duplicate_prevention`, which also fails on `main @ 0076`); frontend
 `tsc` + `vite build` clean throughout.
@@ -41,13 +42,15 @@ backend suite is green except one pre-existing failure** unrelated to this work
 | `0078_trophy_graphics` | trophy_graphic_asset, award_design_assignment, award_presentation.trophy_graphic_asset_id, award_definition.category |
 | `0079_premiership_recognition` | premiership_recognition_item |
 | `0080_trophy_heritage` | trophy_heritage_story |
+| `0081_award_version_change` | award_version.change_type / change_reason (rename vs in-place correction) |
+| `0082_award_decision_snapshot` | award_decision_snapshot (immutable record of a calculated determination) |
 
-All additive, FORCE RLS + workspace-isolation, applied `0076→0080` and cleanly downgraded during testing
+All additive, FORCE RLS + workspace-isolation, applied `0076→0082` and cleanly downgraded during testing
 so the shared dev DB was left at `0076`. No existing verified statistics or historical records altered.
 
 ## Acceptance-test coverage (Admin §13 AT-1…22)
 
-Covered by `services/api/tests/test_awards.py` (27 tests) + the permission/RLS tests. Highlights:
+Covered by `services/api/tests/test_awards.py` (29 tests) + the permission/RLS tests. Highlights:
 AT-1/3/4/5 non-statistical & manual awards from Records; AT-2/9 trophy-profile actions; AT-6 non-playing
 recipient; AT-10 correct historical name (pre-rename winner keeps old name); AT-12 year-only dates;
 AT-13 joint recipients; AT-14/15 bulk entry + duplicate detection; AT-16 correction; AT-8/§6 recognition
