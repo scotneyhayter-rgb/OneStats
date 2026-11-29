@@ -17,6 +17,7 @@ from onestats.db.workspace import set_workspace
 from onestats.domain import organisations, people, relationships, teams
 from onestats.domain.awards import (
     cabinet,
+    candidates,
     definitions,
     design_periods,
     designs,
@@ -471,6 +472,42 @@ def test_resolve_design_priority(conn):
     pres = {"trophy_graphic_asset_id": assets[2]["id"], "presentation_year": 2000}
     r2 = designs.resolve_design(conn, wid, oid, award_definition_id=did, category="batting", presentation=pres)
     assert r2["level"] == "presentation" and r2["asset"]["id"] == assets[2]["id"]
+
+
+def test_calculate_candidates_never_official(conn):
+    """Master §6/§14: a statistical award with no linked report asks for one; with a linked report the
+    result is explicitly NOT official — candidates are suggestions requiring confirmation."""
+    from onestats.domain.stats import saved_reports
+    wid = _ws(conn, "AW CANDIDATES")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Leading Run Scorer",
+                                      award_kind="statistical")
+    # No linked report yet.
+    r0 = candidates.calculate_candidates(conn, wid, UUID(d["id"]))
+    assert r0["official"] is False and r0["candidates"] == [] and "report" in r0["message"].lower()
+    # Link a saved report (reuses the existing engine); with no match data, zero candidates, still official False.
+    sr = saved_reports.create(conn, wid, ACTOR, name="Runs", report="batting", config={})
+    definitions.add_version(conn, wid, ACTOR, UUID(d["id"]), official_name="Leading Run Scorer",
+                            saved_report_id=sr["id"])
+    r1 = candidates.calculate_candidates(conn, wid, UUID(d["id"]), season_label="2023")
+    assert r1["official"] is False and r1["report"] == "batting"
+    assert "not official" in r1["note"].lower()
+
+
+def test_confirm_candidate_creates_unverified_presentation(conn):
+    wid = _ws(conn, "AW CONFIRM")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Batting Average",
+                                      award_kind="statistical")
+    person = people.create_person(conn, wid, ACTOR, display_name="Top Bat")
+    pres = candidates.confirm_candidate(conn, wid, ACTOR, UUID(d["id"]), person_id=person,
+                                        season_label="2023", statistical_achievement="avg 61.2")
+    assert pres["determination_method"] == "statistical"
+    assert pres["verification_status"] == "unverified"       # approval stays a human act
+    assert pres["recipients"][0]["name"] == "Top Bat"
+    with pytest.raises(ValueError, match="cannot_auto_verify"):
+        candidates.confirm_candidate(conn, wid, ACTOR, UUID(d["id"]), person_id=person,
+                                     verification_status="verified")
 
 
 def test_workspace_isolation(conn):

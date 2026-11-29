@@ -61,6 +61,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const w = current?.id;
   const canDefine = can(user, current, "award.define");
   const canRecord = can(user, current, "award.record");
+  const canApprove = can(user, current, "award.approve");
 
   const [trophies, setTrophies] = useState<CabinetTrophy[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +191,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
           onSaved={() => toast.success("Award winner recorded")} />
       )}
       {detailId && (
-        <TrophyDetailModal w={w} definitionId={detailId} canRecord={canRecord}
+        <TrophyDetailModal w={w} definitionId={detailId} canRecord={canRecord} canApprove={canApprove}
           onAddWinner={(id) => { setDetailId(null); setAddPreselect(id); setAddOpen(true); }}
           onClose={() => { setDetailId(null); load(); }} />
       )}
@@ -345,14 +346,31 @@ function RenameModal({ w, def, onClose, onDone }:
 
 // --------------------------------------------------------------------------- Trophy detail (honour board)
 
-function TrophyDetailModal({ w, definitionId, canRecord, onAddWinner, onClose }:
-  { w: string; definitionId: string; canRecord: boolean; onAddWinner: (id: string) => void;
-    onClose: () => void }) {
+function TrophyDetailModal({ w, definitionId, canRecord, canApprove, onAddWinner, onClose }:
+  { w: string; definitionId: string; canRecord: boolean; canApprove: boolean;
+    onAddWinner: (id: string) => void; onClose: () => void }) {
   const toast = useToast();
   const [def, setDef] = useState<(AwardDefinition & { presentations: AwardPresentation[] }) | null>(null);
-  useEffect(() => {
+  const [season, setSeason] = useState("");
+  const [cands, setCands] = useState<Awaited<ReturnType<typeof api.awardsCalculateCandidates>> | null>(null);
+  const [calcBusy, setCalcBusy] = useState(false);
+
+  const reload = useCallback(() => {
     api.awardsDefinition(w, definitionId).then(setDef).catch((e) => toast.error(msg(e)));
   }, [w, definitionId]);
+  useEffect(reload, [reload]);
+
+  const calculate = async () => {
+    setCalcBusy(true);
+    try { setCands(await api.awardsCalculateCandidates(w, definitionId, { season_label: season || undefined })); }
+    catch (e) { toast.error(msg(e)); } finally { setCalcBusy(false); }
+  };
+  const confirm = async (personId: string) => {
+    try {
+      await api.awardsConfirmCandidate(w, definitionId, { person_id: personId, season_label: season || undefined });
+      toast.success("Winner confirmed"); setCands(null); reload();
+    } catch (e) { toast.error(msg(e)); }
+  };
 
   return (
     <Modal open title={def?.current_name ?? "Trophy"} onClose={onClose}>
@@ -371,6 +389,33 @@ function TrophyDetailModal({ w, definitionId, canRecord, onAddWinner, onClose }:
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+          {canRecord && (def.award_kind === "statistical" || def.award_kind === "hybrid") && (
+            <div className="rounded-lg border border-border p-3 space-y-2">
+              <p className="text-sm font-medium">Calculate winner from a linked report</p>
+              <div className="flex gap-2">
+                <Input placeholder="Season (optional)" value={season} onChange={(e) => setSeason(e.target.value)} />
+                <Button variant="outline" disabled={calcBusy} onClick={calculate}>Calculate</Button>
+              </div>
+              {cands && (
+                <div className="space-y-1">
+                  {cands.message && <p className="text-xs text-warning">{cands.message}</p>}
+                  {cands.note && <p className="text-[11px] text-muted">{cands.note}</p>}
+                  {cands.candidates.map((c) => (
+                    <div key={c.rank} className="flex items-center justify-between gap-2 text-sm">
+                      <span>{c.rank}. {c.name ?? "—"} {c.value != null ? `(${String(c.value)})` : ""}
+                        {!c.qualified && <span className="ml-1 text-xs text-warning">unqualified</span>}</span>
+                      {canApprove && c.person_id && (
+                        <Button variant="ghost" onClick={() => confirm(c.person_id!)}>Confirm as winner</Button>
+                      )}
+                    </div>
+                  ))}
+                  {cands.candidates.length === 0 && !cands.message && (
+                    <p className="text-xs text-muted">No qualifying candidates from the available data.</p>
+                  )}
+                </div>
+              )}
             </div>
           )}
           <div className="flex items-center justify-between">

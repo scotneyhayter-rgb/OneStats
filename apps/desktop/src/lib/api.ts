@@ -2445,6 +2445,13 @@ export const api = {
     request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
   awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsCalculateCandidates: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<{ report: string | null; report_title?: string; metric: string | null; official: boolean;
+              candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[];
+              message?: string; note?: string }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-candidates`, { method: "POST", body }),
+  awardsConfirmCandidate: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/confirm-candidate`, { method: "POST", body }),
   awardsSeedDesignLibrary: (w: string, force = false) =>
     request<{ created: number }>(`/api/v1/workspaces/${w}/awards/design-library/seed`, { method: "POST", body: { force } }),
   awardsDesignCoverage: (w: string, organisationId: string) =>

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from onestats.domain.awards import (
     cabinet,
+    candidates,
     definitions,
     design_periods,
     designs,
@@ -17,5 +18,5 @@ from onestats.domain.awards import (
     presentations,
 )
 
-__all__ = ["cabinet", "definitions", "design_periods", "designs", "historical", "integration",
-           "presentations"]
+__all__ = ["cabinet", "candidates", "definitions", "design_periods", "designs", "historical",
+           "integration", "presentations"]

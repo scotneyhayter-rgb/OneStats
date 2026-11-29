@@ -18,6 +18,7 @@ from onestats.db.session import get_engine
 from onestats.db.workspace import workspace_transaction
 from onestats.domain.awards import (
     cabinet,
+    candidates,
     definitions,
     design_periods,
     designs,
@@ -33,6 +34,7 @@ DefineCtx = Annotated[RequestContext, Depends(require_permission("award.define")
 RecordCtx = Annotated[RequestContext, Depends(require_permission("award.record"))]
 EditCtx = Annotated[RequestContext, Depends(require_permission("award.edit"))]
 VerifyCtx = Annotated[RequestContext, Depends(require_permission("award.verify"))]
+ApproveCtx = Annotated[RequestContext, Depends(require_permission("award.approve"))]
 DesignCtx = Annotated[RequestContext, Depends(require_permission("trophy.design.manage"))]
 
 _NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found", "honour_not_found"}
@@ -206,6 +208,26 @@ class HistoricalCommitBody(BaseModel):
 class BulkVerifyBody(BaseModel):
     presentation_ids: list[UUID]
     verification_status: str = Field(pattern="^(unverified|supported|verified|disputed|corrected)$")
+
+
+class CalculateCandidatesBody(BaseModel):
+    saved_report_id: UUID | None = None
+    season_label: str | None = None
+    presentation_year: int | None = None
+    top: int = 3
+    extra_filters: dict[str, Any] | None = None
+
+
+class ConfirmCandidateBody(BaseModel):
+    person_id: UUID
+    saved_report_id: UUID | None = None
+    award_version_id: UUID | None = None
+    season_label: str | None = None
+    presentation_year: int | None = None
+    statistical_achievement: str | None = None
+    citation: str | None = None
+    verification_status: str = Field(default="unverified",
+                                     pattern="^(unverified|supported|disputed|corrected)$")
 
 
 class LinkRecognitionBody(BaseModel):
@@ -425,6 +447,28 @@ def historical_commit(workspace_id: UUID, body: HistoricalCommitBody, settings: 
             return historical.commit_bulk(conn, workspace_id, str(ctx.user["id"]),
                                           organisation_id=body.organisation_id, rows=rows,
                                           skip_duplicates=body.skip_duplicates)
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/definitions/{definition_id}/calculate-candidates")
+def calculate_candidates(workspace_id: UUID, definition_id: UUID, body: CalculateCandidatesBody,
+                         settings: SettingsDep, ctx: RecordCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return candidates.calculate_candidates(conn, workspace_id, definition_id,
+                                                   **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/definitions/{definition_id}/confirm-candidate", status_code=status.HTTP_201_CREATED)
+def confirm_candidate(workspace_id: UUID, definition_id: UUID, body: ConfirmCandidateBody,
+                      settings: SettingsDep, ctx: ApproveCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return candidates.confirm_candidate(conn, workspace_id, str(ctx.user["id"]), definition_id,
+                                                **body.model_dump(exclude_none=True))
         except ValueError as exc:
             raise _err(exc) from exc
 
