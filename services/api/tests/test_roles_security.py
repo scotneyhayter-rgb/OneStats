@@ -59,7 +59,7 @@ def _perms(conn, ws, u):
 
 def test_viewer_can_only_view(conn):
     ws = _ws(conn); u = _member(conn, ws, "viewer")
-    assert _perms(conn, ws, u) == {"match.view", "ask.query", "export"}
+    assert _perms(conn, ws, u) == {"match.view", "ask.query", "export", "award.view"}
     # a viewer cannot edit, approve or administer
     for p in ("match.manage", "scorecard.approve", "person.manage", "workspace.manage", "user.admin"):
         assert not permissions.has_permission(conn, u, ws, False, p)

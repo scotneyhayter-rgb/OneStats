@@ -1,11 +1,12 @@
 # Awards Centre & Trophy Cabinet — Architecture & Phased Implementation Plan
 
-**Status:** Phase 1 (Audit & Architecture) — complete. Phase 2 (Award identity foundation + Org Trophy
-Cabinet + direct admin entry) — delivered on this branch (migration `0077`, `domain/awards/*`,
-`/workspaces/{id}/awards` API, `features/awards/OrganisationTrophyCabinet.tsx` on Records &
-Achievements). Backend `pytest` green (12 award tests); migration applies & downgrades cleanly;
-frontend `tsc` + `vite build` clean. Outstanding: live in-app screenshot (needs a running current-code
-backend + sign-in), and Phases 3–11.
+**Status:** Phases 1–11 delivered on this branch (migrations `0077`–`0080`, `domain/awards/*`, the
+`/workspaces/{id}/awards` API, and `features/awards/*` on Records & Achievements + profiles). 27 award
+domain tests pass; the full backend suite is green except one pre-existing failure unrelated to this
+work; `tsc` + `vite build` clean. See [AWARDS_CENTRE_FINAL_REPORT.md](AWARDS_CENTRE_FINAL_REPORT.md) for
+the honest completion register and what remains outstanding (live visual QA/screenshots, professional
+artwork, advanced report-builder breadth, lifecycle wizard, QR codes, Virtual Room page, research/OCR
+extensions, and the publish step). No installer/release/deploy/auto-publish performed.
 **Branch:** `claude/awards-centre-foundation`.
 **Authoritative specs:** [AWARDS_CENTRE_MASTER_SPEC.md](../specifications/AWARDS_CENTRE_MASTER_SPEC.md) and
 [AWARDS_ADMIN_ENTRY_SPEC.md](../specifications/AWARDS_ADMIN_ENTRY_SPEC.md). This plan and the
