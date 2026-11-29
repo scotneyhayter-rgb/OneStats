@@ -21,7 +21,7 @@ from onestats.domain import audit
 KINDS = ("statistical", "non_statistical", "hybrid", "service")
 PRECISION = ("exact", "season", "year", "approx", "unknown")
 
-_DEF_META = ("statistical_classification", "commenced_season", "commenced_date",
+_DEF_META = ("statistical_classification", "category", "commenced_season", "commenced_date",
              "commenced_precision", "notes")
 _VER_FIELDS = ("short_name", "sponsor", "determination_method", "qualification_criteria",
                "applicable_grade_scope", "effective_from_season", "effective_from_date",

@@ -23,6 +23,7 @@ import {
 import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
 import { useWorkspace } from "../../lib/workspace-context";
+import { TrophyGraphic } from "./TrophyGraphic";
 
 const KINDS = [
   ["non_statistical", "Non-statistical"], ["statistical", "Statistical"],
@@ -130,9 +131,19 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
             {trophies.map((t) => (
               <button key={t.id} onClick={() => setDetailId(t.id)}
                 className="rounded-lg border border-border bg-surface p-3 text-left transition hover:border-brand">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-medium">{t.current_name ?? t.code}</span>
-                  {t.status === "retired" && <Badge variant="muted">Retired</Badge>}
+                <div className="flex items-start gap-3">
+                  <TrophyGraphic shape={t.design?.asset?.shape ?? t.design?.svg_key?.split(":")[0] ?? "cup"}
+                    material={t.design?.asset?.material ?? t.design?.svg_key?.split(":")[1] ?? "gold"}
+                    size={44} outstanding={t.design?.asset?.is_artwork_outstanding ?? true} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-medium">{t.current_name ?? t.code}</span>
+                      {t.status === "retired" && <Badge variant="muted">Retired</Badge>}
+                    </div>
+                    {t.design?.authenticity && (
+                      <p className="text-[10px] text-muted">{t.design.authenticity}</p>
+                    )}
+                  </div>
                 </div>
                 {t.is_predecessor && t.organisation_name && (
                   <p className="mt-0.5 text-xs text-brand">Predecessor club: {t.organisation_name}</p>
@@ -199,11 +210,23 @@ function ManageAwardsModal({ w, organisationId, onClose }:
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<AwardDefinition | null>(null);
   const [retiring, setRetiring] = useState<AwardDefinition | null>(null);
+  const [coverage, setCoverage] = useState<{ all_categories_meet_minimum: boolean; professional_artwork_outstanding: boolean } | null>(null);
+  const [seeding, setSeeding] = useState(false);
 
   const load = useCallback(() => {
     api.awardsDefinitions(w, organisationId).then(setDefs).catch((e) => toast.error(msg(e)));
+    api.awardsDesignCoverage(w, organisationId).then(setCoverage).catch(() => setCoverage(null));
   }, [w, organisationId]);
   useEffect(load, [load]);
+
+  const seedDesigns = async () => {
+    setSeeding(true);
+    try {
+      const r = await api.awardsSeedDesignLibrary(w);
+      toast.success(r.created > 0 ? `Seeded ${r.created} placeholder designs` : "Design library already seeded");
+      load();
+    } catch (e) { toast.error(msg(e)); } finally { setSeeding(false); }
+  };
 
   const create = async () => {
     if (!name.trim()) return;
@@ -232,6 +255,21 @@ function ManageAwardsModal({ w, organisationId, onClose }:
               onChange={(e) => setClassification(e.target.value)} />
           </div>
           <Button onClick={create} disabled={busy || !name.trim()}>Create award</Button>
+        </div>
+
+        <div className="rounded-lg border border-border p-3 space-y-2">
+          <p className="text-sm font-medium">Trophy designs</p>
+          <p className="text-xs text-muted">
+            Seed the representative placeholder design library (four distinct options per category).
+            These are placeholders — professional artwork and actual photographs remain outstanding.
+          </p>
+          {coverage && (
+            <p className="text-xs text-muted">
+              Coverage: {coverage.all_categories_meet_minimum ? "every category has ≥4 designs" : "incomplete"}
+              {coverage.professional_artwork_outstanding ? " · real artwork outstanding" : ""}
+            </p>
+          )}
+          <Button variant="outline" disabled={seeding} onClick={seedDesigns}>Seed placeholder designs</Button>
         </div>
 
         <div className="space-y-2">

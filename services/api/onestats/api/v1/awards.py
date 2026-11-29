@@ -20,6 +20,7 @@ from onestats.domain.awards import (
     cabinet,
     definitions,
     design_periods,
+    designs,
     historical,
     integration,
     presentations,
@@ -167,6 +168,16 @@ class SeedPeriodsBody(BaseModel):
     force: bool = False
 
 
+class SeedLibraryBody(BaseModel):
+    force: bool = False
+
+
+class AssignDesignBody(BaseModel):
+    award_definition_id: UUID
+    trophy_graphic_asset_id: UUID
+    design_period_id: UUID | None = None
+
+
 class HistoricalRow(BaseModel):
     award_definition_id: UUID
     award_version_id: UUID | None = None
@@ -267,6 +278,38 @@ def list_design_periods(workspace_id: UUID, organisation_id: UUID, settings: Set
                         ctx: ViewCtx) -> list[dict[str, Any]]:
     with workspace_transaction(_engine(settings), workspace_id) as conn:
         return design_periods.list_periods(conn, workspace_id, organisation_id)
+
+
+@router.get("/design-assets")
+def list_design_assets(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx,
+                       category: str | None = None, organisation_id: UUID | None = None) -> list[dict[str, Any]]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return designs.list_assets(conn, workspace_id, category=category, organisation_id=organisation_id)
+
+
+@router.get("/design-coverage")
+def design_coverage(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                    ctx: DesignCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return designs.coverage_matrix(conn, workspace_id, organisation_id)
+
+
+@router.post("/design-library/seed")
+def seed_design_library(workspace_id: UUID, body: SeedLibraryBody, settings: SettingsDep,
+                        ctx: DesignCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        created = designs.seed_placeholder_library(conn, workspace_id, str(ctx.user["id"]), force=body.force)
+    return {"created": created}
+
+
+@router.post("/design-assignments")
+def assign_design(workspace_id: UUID, body: AssignDesignBody, settings: SettingsDep,
+                  ctx: DesignCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return designs.assign_design(conn, workspace_id, str(ctx.user["id"]),
+                                     award_definition_id=body.award_definition_id,
+                                     trophy_graphic_asset_id=body.trophy_graphic_asset_id,
+                                     design_period_id=body.design_period_id)
 
 
 @router.get("/recognition/linkable")

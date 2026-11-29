@@ -19,6 +19,7 @@ from onestats.domain.awards import (
     cabinet,
     definitions,
     design_periods,
+    designs,
     historical,
     integration,
     presentations,
@@ -428,6 +429,48 @@ def test_bulk_verify(conn):
     assert res["count"] == 2
     assert all(presentations.get_presentation(conn, UUID(p["id"]))["verification_status"] == "verified"
                for p in (p1, p2))
+
+
+def test_design_library_coverage_is_honest(conn):
+    """Master Part 5/§6.8: >=4 distinct placeholder designs per category; all flagged as placeholders
+    with real professional artwork reported outstanding (never passed off as finished)."""
+    wid = _ws(conn, "AW DESIGNS")
+    oid = _org(conn, wid)
+    design_periods.seed_default_periods(conn, wid, ACTOR, oid)
+    n = designs.seed_placeholder_library(conn, wid, ACTOR)
+    assert n == 4 * len(designs.CATEGORIES)
+    assert designs.seed_placeholder_library(conn, wid, ACTOR) == 0      # idempotent
+    cov = designs.coverage_matrix(conn, wid, oid)
+    assert cov["all_categories_meet_minimum"] is True
+    assert cov["professional_artwork_outstanding"] is True             # honest: no real art yet
+    for cat in cov["categories"]:
+        assert cat["available"] >= 4 and cat["placeholders"] >= 4 and cat["real_artwork"] == 0
+    # Four genuinely distinct options for a premiership category (not just recoloured).
+    opts = designs.default_assets_for("premiership_pennant")
+    assert len({(o["shape"], o["material"]) for o in opts}) == 4
+
+
+def test_resolve_design_priority(conn):
+    wid = _ws(conn, "AW RESOLVE DESIGN")
+    oid = _org(conn, wid)
+    designs.seed_placeholder_library(conn, wid, ACTOR)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Batting Award", category="batting")
+    did = UUID(d["id"])
+    # No assignment yet → recommended suitable placeholder for the category.
+    r0 = designs.resolve_design(conn, wid, oid, award_definition_id=did, category="batting", presentation=None)
+    assert r0["level"] == "recommended" and r0["asset"]["award_category"] == "batting"
+    assert r0["authenticity"].startswith("Representative placeholder")
+    # Assign an explicit design → assignment wins.
+    assets = designs.list_assets(conn, wid, category="batting", organisation_id=oid)
+    designs.assign_design(conn, wid, ACTOR, award_definition_id=did,
+                          trophy_graphic_asset_id=UUID(assets[1]["id"]))
+    r1 = designs.resolve_design(conn, wid, oid, award_definition_id=did, category="batting", presentation=None)
+    assert r1["level"] == "assignment" and r1["asset"]["id"] == assets[1]["id"]
+    # A presentation that snapshots its own graphic wins over everything.
+    pres = {"trophy_graphic_asset_id": assets[2]["id"], "presentation_year": 2000}
+    r2 = designs.resolve_design(conn, wid, oid, award_definition_id=did, category="batting", presentation=pres)
+    assert r2["level"] == "presentation" and r2["asset"]["id"] == assets[2]["id"]
 
 
 def test_workspace_isolation(conn):

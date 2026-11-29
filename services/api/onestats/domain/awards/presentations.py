@@ -27,9 +27,9 @@ RECIPIENT_TYPES = ("player", "former_player", "administrator", "volunteer", "coa
 
 _FIELDS = ("competition_id", "grade_id", "season_id", "season_label", "presentation_year",
            "presentation_date", "date_precision", "determination_method", "reason", "citation",
-           "statistical_achievement", "saved_report_id", "physical_trophy_id", "presentation_status",
-           "verification_status", "public_visible", "origin_recognition_id", "origin_honour_id",
-           "source_system", "source_ref", "notes")
+           "statistical_achievement", "saved_report_id", "physical_trophy_id", "trophy_graphic_asset_id",
+           "presentation_status", "verification_status", "public_visible", "origin_recognition_id",
+           "origin_honour_id", "source_system", "source_ref", "notes")
 
 
 def _s(d: dict[str, Any]) -> dict[str, Any]:

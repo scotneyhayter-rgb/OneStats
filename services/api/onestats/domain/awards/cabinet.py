@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from onestats.domain.awards import definitions, presentations
+from onestats.domain.awards import definitions, designs, presentations
 
 # Lineage edges that make the *other* organisation a predecessor whose award history a merged club may
 # display (Master Part 9: "explicitly selected predecessor orgs"; Part 4/10: continuation after merger).
@@ -57,12 +57,16 @@ def _trophies_for_org(conn: Connection, workspace_id: UUID, organisation_id: UUI
             if v["official_name"] not in historical_names:
                 historical_names.append(v["official_name"])
         latest = pres[0] if pres else None
+        design = designs.resolve_design(conn, workspace_id, UUID(d["organisation_id"]),
+                                        award_definition_id=UUID(d["id"]), category=d.get("category"),
+                                        presentation=latest)
         out.append({
             "id": d["id"],
             "code": d["code"],
             "organisation_id": d["organisation_id"],
             "organisation_name": org_name,
             "is_predecessor": is_predecessor,
+            "design": design,
             "award_kind": d["award_kind"],
             "statistical_classification": d["statistical_classification"],
             "status": d["status"],

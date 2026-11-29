@@ -1563,12 +1563,30 @@ export interface AwardPresentation {
   notes: string | null;
   recipients: AwardRecipient[];
 }
+export interface TrophyGraphicAsset {
+  id?: string;
+  award_category?: string;
+  asset_kind: string;
+  shape?: string | null;
+  material?: string | null;
+  svg_key?: string | null;
+  label?: string;
+  is_artwork_outstanding?: boolean;
+  media_asset_id?: string | null;
+}
+export interface ResolvedDesign {
+  asset: TrophyGraphicAsset | null;
+  level: string;
+  authenticity: string | null;
+  svg_key?: string;
+}
 export interface CabinetTrophy {
   id: string;
   code: string;
   organisation_id: string;
   organisation_name?: string | null;
   is_predecessor?: boolean;
+  design?: ResolvedDesign;
   award_kind: string;
   statistical_classification: string | null;
   status: string;
@@ -2427,6 +2445,15 @@ export const api = {
     request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
   awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsSeedDesignLibrary: (w: string, force = false) =>
+    request<{ created: number }>(`/api/v1/workspaces/${w}/awards/design-library/seed`, { method: "POST", body: { force } }),
+  awardsDesignCoverage: (w: string, organisationId: string) =>
+    request<{ categories: { category: string; available: number; real_artwork: number; placeholders: number; meets_minimum: boolean }[]; all_categories_meet_minimum: boolean; professional_artwork_outstanding: boolean; note: string }>(
+      `/api/v1/workspaces/${w}/awards/design-coverage${qs({ organisation_id: organisationId })}`),
+  awardsDesignAssets: (w: string, opts: { category?: string; organisation_id?: string } = {}) =>
+    request<TrophyGraphicAsset[]>(`/api/v1/workspaces/${w}/awards/design-assets${qs(opts)}`),
+  awardsAssignDesign: (w: string, body: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/design-assignments`, { method: "POST", body }),
   awardsHistoricalPreview: (w: string, rows: Record<string, unknown>[]) =>
     request<{ index: number; status: string; message: string; input: Record<string, unknown> }[]>(
       `/api/v1/workspaces/${w}/awards/historical/preview`, { method: "POST", body: { rows } }),
