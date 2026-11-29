@@ -65,6 +65,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const [error, setError] = useState<string | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [integrateOpen, setIntegrateOpen] = useState(false);
+  const [historicalOpen, setHistoricalOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addPreselect, setAddPreselect] = useState<string | undefined>();
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -97,6 +98,9 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
               <Button onClick={() => { setAddPreselect(undefined); setAddOpen(true); }}>
                 Add Award Winner
               </Button>
+            )}
+            {canRecord && (
+              <Button variant="outline" onClick={() => setHistoricalOpen(true)}>Historical Award Entry</Button>
             )}
             {canRecord && (
               <Button variant="outline" onClick={() => setIntegrateOpen(true)}>Integrate recognition</Button>
@@ -160,6 +164,10 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
       {integrateOpen && (
         <IntegrateRecognitionModal w={w} organisationId={organisationId}
           onClose={() => { setIntegrateOpen(false); load(); }} />
+      )}
+      {historicalOpen && (
+        <HistoricalEntryModal w={w} organisationId={organisationId}
+          onClose={() => { setHistoricalOpen(false); load(); }} />
       )}
       {manageOpen && (
         <ManageAwardsModal w={w} organisationId={organisationId}
@@ -663,6 +671,101 @@ function IntegrateRecognitionModal({ w, organisationId, onClose }:
             </div>
           </div>
         ))}
+      </div>
+    </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Historical Award Entry (bulk)
+
+interface BulkRow { award_definition_id: string; presentation_year: string; person_name: string;
+  presentation_status: string; }
+const EMPTY_ROW: BulkRow = { award_definition_id: "", presentation_year: "", person_name: "",
+  presentation_status: "presented" };
+const STATUS_BADGE: Record<string, "success" | "warning" | "muted" | "danger"> = {
+  ok: "success", duplicate: "warning", needs_review: "warning", error: "danger",
+};
+
+function HistoricalEntryModal({ w, organisationId, onClose }:
+  { w: string; organisationId: string; onClose: () => void }) {
+  const toast = useToast();
+  const [defs, setDefs] = useState<AwardDefinition[]>([]);
+  const [rows, setRows] = useState<BulkRow[]>([{ ...EMPTY_ROW }, { ...EMPTY_ROW }, { ...EMPTY_ROW }]);
+  const [preview, setPreview] = useState<{ index: number; status: string; message: string }[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.awardsDefinitions(w, organisationId, false).then(setDefs).catch((e) => toast.error(msg(e)));
+  }, [w, organisationId]);
+
+  const payload = () => rows
+    .filter((r) => r.award_definition_id && (r.person_name.trim() || r.presentation_year || r.presentation_status !== "presented"))
+    .map((r) => ({
+      award_definition_id: r.award_definition_id,
+      presentation_year: r.presentation_year ? Number(r.presentation_year) : undefined,
+      person_name: r.presentation_status === "presented" ? (r.person_name.trim() || undefined) : undefined,
+      presentation_status: r.presentation_status,
+    }));
+
+  const doPreview = async () => {
+    setBusy(true);
+    try { setPreview(await api.awardsHistoricalPreview(w, payload())); }
+    catch (e) { toast.error(msg(e)); } finally { setBusy(false); }
+  };
+  const doCommit = async () => {
+    setBusy(true);
+    try {
+      const res = await api.awardsHistoricalCommit(w, organisationId, payload());
+      toast.success(`Recorded ${res.created_count}; skipped ${res.skipped.length}`);
+      onClose();
+    } catch (e) { toast.error(msg(e)); setBusy(false); }
+  };
+
+  const set = (i: number, patch: Partial<BulkRow>) =>
+    setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  return (
+    <Modal open title="Historical Award Entry" onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">
+          Enter an honour board across seasons. Preview checks each row for duplicates and unresolved
+          recipients before anything is saved.
+        </p>
+        <div className="space-y-2">
+          {rows.map((r, i) => {
+            const pv = preview?.find((p) => p.index === i);
+            return (
+              <div key={i} className="grid grid-cols-[1fr_5rem_1fr_7rem] items-center gap-2">
+                <Select value={r.award_definition_id} onChange={(e) => set(i, { award_definition_id: e.target.value })}>
+                  <option value="">Award…</option>
+                  {defs.map((d) => <option key={d.id} value={d.id}>{d.current_name}</option>)}
+                </Select>
+                <Input placeholder="Year" value={r.presentation_year}
+                  onChange={(e) => set(i, { presentation_year: e.target.value })} />
+                <Input placeholder="Recipient" value={r.person_name}
+                  disabled={r.presentation_status !== "presented"}
+                  onChange={(e) => set(i, { person_name: e.target.value })} />
+                <Select value={r.presentation_status} onChange={(e) => set(i, { presentation_status: e.target.value })}>
+                  <option value="presented">Presented</option>
+                  <option value="unknown_recipient">Unknown</option>
+                  <option value="not_presented">Not presented</option>
+                  <option value="disputed">Disputed</option>
+                </Select>
+                {pv && (
+                  <div className="col-span-4 -mt-1 text-xs">
+                    <Badge variant={STATUS_BADGE[pv.status] ?? "muted"}>{pv.status}</Badge>
+                    <span className="ml-2 text-muted">{pv.message}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <Button variant="ghost" onClick={() => setRows((p) => [...p, { ...EMPTY_ROW }])}>+ Add row</Button>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="outline" disabled={busy} onClick={doPreview}>Preview</Button>
+          <Button disabled={busy} onClick={doCommit}>Commit</Button>
+        </div>
       </div>
     </Modal>
   );

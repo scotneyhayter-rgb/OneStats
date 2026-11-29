@@ -7,13 +7,22 @@ not-presented states, workspace isolation, idempotent design-period seeding, and
 """
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 from sqlalchemy import create_engine, text
 
 from onestats.core.config import get_settings
 from onestats.db.workspace import set_workspace
 from onestats.domain import organisations, people, relationships, teams
-from onestats.domain.awards import cabinet, definitions, design_periods, integration, presentations
+from onestats.domain.awards import (
+    cabinet,
+    definitions,
+    design_periods,
+    historical,
+    integration,
+    presentations,
+)
 
 settings = get_settings()
 pytestmark = pytest.mark.skipif(not settings.db_configured, reason="no live database credential configured")
@@ -372,6 +381,53 @@ def test_leadership_is_service_not_award(conn):
     assert integration.list_linkable_recognition(conn, wid) == []
     assert conn.execute(text("SELECT count(*) FROM award_presentation WHERE workspace_id=:w"),
                         {"w": wid}).scalar_one() == 0
+
+
+def test_historical_bulk_entry_with_duplicate_detection(conn):
+    """AT-14/AT-15 / Admin §8: bulk honour-board entry previews + classifies rows (ok / duplicate /
+    needs_review), detects duplicates (existing + within-batch), and commits only the ok rows."""
+    wid = _ws(conn, "AW BULK")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Best & Fairest")
+    did = d["id"]
+    alice = people.create_person(conn, wid, ACTOR, display_name="Alice")
+    # Pre-existing presentation (1979, Alice) so a bulk row for it is caught as a duplicate.
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                       presentation_year=1979, date_precision="year",
+                                       recipients=[{"person_id": alice}])
+    rows = [
+        {"award_definition_id": did, "presentation_year": 1980, "person_name": "Alice"},          # ok
+        {"award_definition_id": did, "presentation_year": 1980, "person_name": "Alice"},          # batch dup
+        {"award_definition_id": did, "presentation_year": 1981, "person_name": "Nobody Here"},    # needs_review
+        {"award_definition_id": did, "presentation_year": 1982, "presentation_status": "unknown_recipient"},  # ok
+        {"award_definition_id": did, "presentation_year": 1979, "person_name": "Alice"},          # existing dup
+    ]
+    preview = historical.preview_bulk(conn, wid, rows=rows)
+    statuses = [p["status"] for p in preview]
+    assert statuses == ["ok", "duplicate", "needs_review", "ok", "duplicate"]
+
+    result = historical.commit_bulk(conn, wid, ACTOR, organisation_id=oid, rows=rows)
+    assert result["created_count"] == 2                 # the 1980/Alice and 1982/unknown rows
+    assert len(result["skipped"]) == 3
+    board = presentations.list_for_definition(conn, wid, did)
+    assert {p["presentation_year"] for p in board} == {1979, 1980, 1982}
+
+
+def test_bulk_verify(conn):
+    wid = _ws(conn, "AW BULKVERIFY")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Clubman")
+    a = people.create_person(conn, wid, ACTOR, display_name="One")
+    b = people.create_person(conn, wid, ACTOR, display_name="Two")
+    p1 = presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=d["id"],
+                                           presentation_year=2001, recipients=[{"person_id": a}])
+    p2 = presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=d["id"],
+                                           presentation_year=2002, recipients=[{"person_id": b}])
+    res = historical.bulk_verify(conn, wid, ACTOR, presentation_ids=[UUID(p1["id"]), UUID(p2["id"])],
+                                 verification_status="verified")
+    assert res["count"] == 2
+    assert all(presentations.get_presentation(conn, UUID(p["id"]))["verification_status"] == "verified"
+               for p in (p1, p2))
 
 
 def test_workspace_isolation(conn):

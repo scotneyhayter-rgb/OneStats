@@ -16,7 +16,14 @@ from pydantic import BaseModel, Field
 from onestats.api.deps import RequestContext, SettingsDep, require_permission
 from onestats.db.session import get_engine
 from onestats.db.workspace import workspace_transaction
-from onestats.domain.awards import cabinet, definitions, design_periods, integration, presentations
+from onestats.domain.awards import (
+    cabinet,
+    definitions,
+    design_periods,
+    historical,
+    integration,
+    presentations,
+)
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/awards", tags=["awards"])
 
@@ -24,6 +31,7 @@ ViewCtx = Annotated[RequestContext, Depends(require_permission("award.view"))]
 DefineCtx = Annotated[RequestContext, Depends(require_permission("award.define"))]
 RecordCtx = Annotated[RequestContext, Depends(require_permission("award.record"))]
 EditCtx = Annotated[RequestContext, Depends(require_permission("award.edit"))]
+VerifyCtx = Annotated[RequestContext, Depends(require_permission("award.verify"))]
 DesignCtx = Annotated[RequestContext, Depends(require_permission("trophy.design.manage"))]
 
 _NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found", "honour_not_found"}
@@ -157,6 +165,36 @@ class PresentationUpdate(BaseModel):
 class SeedPeriodsBody(BaseModel):
     organisation_id: UUID
     force: bool = False
+
+
+class HistoricalRow(BaseModel):
+    award_definition_id: UUID
+    award_version_id: UUID | None = None
+    person_id: UUID | None = None
+    person_name: str | None = None
+    recipient_type: str = "player"
+    presentation_year: int | None = None
+    season_label: str | None = None
+    date_precision: str | None = None
+    determination_method: str = "historical_record"
+    presentation_status: str = Field(default="presented",
+                                     pattern="^(presented|not_presented|unknown_recipient|disputed)$")
+    citation: str | None = None
+
+
+class HistoricalPreviewBody(BaseModel):
+    rows: list[HistoricalRow]
+
+
+class HistoricalCommitBody(BaseModel):
+    organisation_id: UUID
+    rows: list[HistoricalRow]
+    skip_duplicates: bool = True
+
+
+class BulkVerifyBody(BaseModel):
+    presentation_ids: list[UUID]
+    verification_status: str = Field(pattern="^(unverified|supported|verified|disputed|corrected)$")
 
 
 class LinkRecognitionBody(BaseModel):
@@ -320,6 +358,42 @@ def link_honour(workspace_id: UUID, honour_id: UUID, body: LinkRecognitionBody, 
         try:
             return integration.link_honour(conn, workspace_id, str(ctx.user["id"]), honour_id,
                                            **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/historical/preview")
+def historical_preview(workspace_id: UUID, body: HistoricalPreviewBody, settings: SettingsDep,
+                       ctx: RecordCtx) -> list[dict[str, Any]]:
+    rows = [r.model_dump(exclude_none=True) for r in body.rows]
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return historical.preview_bulk(conn, workspace_id, rows=rows)
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/historical/commit")
+def historical_commit(workspace_id: UUID, body: HistoricalCommitBody, settings: SettingsDep,
+                      ctx: RecordCtx) -> dict[str, Any]:
+    rows = [r.model_dump(exclude_none=True) for r in body.rows]
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return historical.commit_bulk(conn, workspace_id, str(ctx.user["id"]),
+                                          organisation_id=body.organisation_id, rows=rows,
+                                          skip_duplicates=body.skip_duplicates)
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/presentations/bulk-verify")
+def bulk_verify(workspace_id: UUID, body: BulkVerifyBody, settings: SettingsDep,
+                ctx: VerifyCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return historical.bulk_verify(conn, workspace_id, str(ctx.user["id"]),
+                                          presentation_ids=body.presentation_ids,
+                                          verification_status=body.verification_status)
         except ValueError as exc:
             raise _err(exc) from exc
 

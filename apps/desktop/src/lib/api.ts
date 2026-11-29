@@ -2427,6 +2427,16 @@ export const api = {
     request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
   awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsHistoricalPreview: (w: string, rows: Record<string, unknown>[]) =>
+    request<{ index: number; status: string; message: string; input: Record<string, unknown> }[]>(
+      `/api/v1/workspaces/${w}/awards/historical/preview`, { method: "POST", body: { rows } }),
+  awardsHistoricalCommit: (w: string, organisationId: string, rows: Record<string, unknown>[]) =>
+    request<{ created: string[]; created_count: number; skipped: { index: number; status: string; message: string }[] }>(
+      `/api/v1/workspaces/${w}/awards/historical/commit`, { method: "POST", body: { organisation_id: organisationId, rows } }),
+  awardsBulkVerify: (w: string, presentationIds: string[], verificationStatus: string) =>
+    request<{ updated: string[]; count: number }>(
+      `/api/v1/workspaces/${w}/awards/presentations/bulk-verify`,
+      { method: "POST", body: { presentation_ids: presentationIds, verification_status: verificationStatus } }),
   awardsLinkableRecognition: (w: string, organisationId?: string) =>
     request<LinkableRecognition[]>(`/api/v1/workspaces/${w}/awards/recognition/linkable${qs({ organisation_id: organisationId })}`),
   awardsServiceLeadership: (w: string, opts: { organisation_id?: string; person_id?: string } = {}) =>
