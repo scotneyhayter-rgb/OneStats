@@ -170,6 +170,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
             ))}
           </div>
         )}
+        <PremiershipCabinetSection w={w} organisationId={organisationId} />
         <ServiceLeadershipSection w={w} organisationId={organisationId} />
       </CardContent>
 
@@ -851,6 +852,53 @@ function HistoricalEntryModal({ w, organisationId, onClose }:
         </div>
       </div>
     </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Premiership Cabinet
+
+function PremiershipCabinetSection({ w, organisationId }: { w: string; organisationId: string }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsPremiershipCabinet>> | null>(null);
+  useEffect(() => {
+    api.awardsPremiershipCabinet(w, organisationId).then(setData).catch(() => setData(null));
+  }, [w, organisationId]);
+  if (!data || data.premiership_count === 0) return null;
+  return (
+    <div className="border-t border-border pt-3">
+      <h3 className="text-sm font-semibold">Premiership Cabinet</h3>
+      <p className="text-xs text-muted">
+        {data.premiership_count} premiership{data.premiership_count === 1 ? "" : "s"} — multiple
+        recognition items (cup, pennant, medal…) never inflate the count.
+      </p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {data.premierships.map((p) => (
+          <div key={p.id} className="rounded-lg border border-border bg-surface p-3">
+            <div className="flex items-center gap-2">
+              {p.recognition_items[0]?.shape && (
+                <TrophyGraphic shape={p.recognition_items[0].shape} material={p.recognition_items[0].material ?? "gold"} size={32} />
+              )}
+              <div className="min-w-0">
+                <span className="text-sm font-medium">{p.season_label ?? "Season unknown"}</span>
+                <p className="text-xs text-muted">
+                  {[p.competition_name, p.grade_name].filter(Boolean).join(" · ") || "—"}
+                  {p.shared ? " · shared" : ""}
+                </p>
+              </div>
+            </div>
+            <p className="mt-1 text-xs">{p.winning_teams.join(" & ")}</p>
+            {p.recognition_items.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {p.recognition_items.map((it) => (
+                  <Badge key={it.id} variant={it.is_primary ? "brand" : "muted"}>
+                    {it.label ?? it.item_type}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

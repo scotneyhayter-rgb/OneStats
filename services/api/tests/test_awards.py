@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, text
 
 from onestats.core.config import get_settings
 from onestats.db.workspace import set_workspace
-from onestats.domain import organisations, people, relationships, teams
+from onestats.domain import competitions, organisations, people, relationships, teams
 from onestats.domain.awards import (
     cabinet,
     candidates,
@@ -23,6 +23,7 @@ from onestats.domain.awards import (
     designs,
     historical,
     integration,
+    premierships_cab,
     presentations,
 )
 
@@ -508,6 +509,26 @@ def test_confirm_candidate_creates_unverified_presentation(conn):
     with pytest.raises(ValueError, match="cannot_auto_verify"):
         candidates.confirm_candidate(conn, wid, ACTOR, UUID(d["id"]), person_id=person,
                                      verification_status="verified")
+
+
+def test_premiership_cabinet_items_do_not_inflate_count(conn):
+    """Master §9/§12: multiple recognition items on one premiership never inflate the premiership count."""
+    wid = _ws(conn, "AW PREM")
+    oid = _org(conn, wid)
+    cid = competitions.create_competition(conn, wid, ACTOR, name="District League")
+    tid = teams.create_team(conn, wid, ACTOR, organisation_id=oid, name="First XI")
+    pid = conn.execute(text("INSERT INTO premiership(workspace_id, competition_id, outcome) "
+                            "VALUES (:w,:c,'awarded') RETURNING id"), {"w": wid, "c": cid}).scalar_one()
+    conn.execute(text("INSERT INTO premiership_team(workspace_id, premiership_id, team_id, role) "
+                      "VALUES (:w,:p,:t,'winner')"), {"w": wid, "p": pid, "t": tid})
+    for it in ("cup", "pennant", "medal"):
+        premierships_cab.add_recognition_item(conn, wid, ACTOR, pid, item_type=it,
+                                              is_primary=(it == "cup"))
+    cab = premierships_cab.organisation_premierships(conn, wid, oid)
+    assert cab["premiership_count"] == 1                     # ONE premiership despite 3 items
+    assert len(cab["premierships"][0]["recognition_items"]) == 3
+    assert cab["premierships"][0]["winning_teams"] == ["First XI"]
+    assert cab["premierships"][0]["recognition_items"][0]["item_type"] == "cup"  # primary first
 
 
 def test_workspace_isolation(conn):

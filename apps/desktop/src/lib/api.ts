@@ -2433,6 +2433,12 @@ export const api = {
     request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
   awardsPresentations: (w: string, opts: { definition_id?: string; person_id?: string }) =>
     request<AwardPresentation[]>(`/api/v1/workspaces/${w}/awards/presentations${qs(opts)}`),
+  awardsPremiershipCabinet: (w: string, organisationId: string) =>
+    request<{ premiership_count: number; premierships: { id: string; season_label: string | null;
+              grade_name: string | null; competition_name: string | null; outcome: string; shared: boolean;
+              winning_teams: string[]; recognition_items: { id: string; item_type: string; label: string | null;
+              is_primary: boolean; shape?: string | null; material?: string | null }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/premiership-cabinet${qs({ organisation_id: organisationId })}`),
   awardsPersonCabinet: (w: string, personId: string) =>
     request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
   awardsDesignPeriods: (w: string, organisationId: string) =>

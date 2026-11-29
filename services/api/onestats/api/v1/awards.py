@@ -24,6 +24,7 @@ from onestats.domain.awards import (
     designs,
     historical,
     integration,
+    premierships_cab,
     presentations,
 )
 
@@ -37,7 +38,8 @@ VerifyCtx = Annotated[RequestContext, Depends(require_permission("award.verify")
 ApproveCtx = Annotated[RequestContext, Depends(require_permission("award.approve"))]
 DesignCtx = Annotated[RequestContext, Depends(require_permission("trophy.design.manage"))]
 
-_NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found", "honour_not_found"}
+_NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found",
+              "honour_not_found", "premiership_not_found"}
 
 
 def _engine(settings):
@@ -172,6 +174,15 @@ class SeedPeriodsBody(BaseModel):
 
 class SeedLibraryBody(BaseModel):
     force: bool = False
+
+
+class PremiershipItemBody(BaseModel):
+    item_type: str = Field(pattern="^(cup|shield|pennant|flag|banner|medal|plaque|other)$")
+    label: str | None = None
+    is_primary: bool = False
+    trophy_graphic_asset_id: UUID | None = None
+    media_asset_id: UUID | None = None
+    sort_order: int = 0
 
 
 class AssignDesignBody(BaseModel):
@@ -332,6 +343,24 @@ def assign_design(workspace_id: UUID, body: AssignDesignBody, settings: Settings
                                      award_definition_id=body.award_definition_id,
                                      trophy_graphic_asset_id=body.trophy_graphic_asset_id,
                                      design_period_id=body.design_period_id)
+
+
+@router.get("/premiership-cabinet")
+def premiership_cabinet(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                        ctx: ViewCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return premierships_cab.organisation_premierships(conn, workspace_id, organisation_id)
+
+
+@router.post("/premierships/{premiership_id}/recognition-items", status_code=status.HTTP_201_CREATED)
+def add_premiership_item(workspace_id: UUID, premiership_id: UUID, body: PremiershipItemBody,
+                         settings: SettingsDep, ctx: DesignCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return premierships_cab.add_recognition_item(conn, workspace_id, str(ctx.user["id"]),
+                                                         premiership_id, **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
 
 
 @router.get("/recognition/linkable")
