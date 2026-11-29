@@ -30,14 +30,9 @@ services:
     healthCheckPath: /api/v1/health
     autoDeploy: true          # redeploy automatically on push to the connected branch
     envVars:
-      # --- Process role & background worker -------------------------------------------------------
-      # The web service serves HTTP only; the heavy background loop (research / scheduler / Cricsheet)
-      # runs in the separate `onestats-worker` service below. Running it in-process here would let a
-      # busy worker thread block web requests under the GIL (pages stall for seconds).
-      - key: ONESTATS_PROCESS_ROLE
-        value: web
-      - key: ONESTATS_RESEARCH_WORKER
-        value: "0"            # OFF on web — the dedicated worker runs it (exactly one place)
+      # NOTE: the app no longer runs background work (research jobs / scheduled International update /
+      # Cricsheet imports) in-process — that loop was removed because it starved web requests. There is
+      # therefore no separate worker service and no ONESTATS_RESEARCH_WORKER toggle to set.
 
       # --- Database: wired to the managed Postgres below (app assembles a psycopg URL from the parts) ---
       - key: ONESTATS_DB_HOST
@@ -66,46 +61,6 @@ services:
       # 'internal' uses the container disk, which on Render's free plan is EPHEMERAL — uploaded media is
       # lost on every redeploy/restart. For persistent media, set the S3 vars below and change this to
       # 's3' (Cloudflare R2 has a free 10 GB tier and is S3-compatible).
-      - key: ONESTATS_MEDIA_PROVIDER
-        value: internal
-      - key: ONESTATS_S3_BUCKET
-        sync: false
-      - key: ONESTATS_S3_ENDPOINT_URL
-        sync: false
-      - key: ONESTATS_S3_REGION
-        sync: false
-      - key: ONESTATS_S3_ACCESS_KEY_ID
-        sync: false
-      - key: ONESTATS_S3_SECRET_ACCESS_KEY
-        sync: false
-
-  # --- Background worker: same image, runs ONLY the research/scheduler/Cricsheet loop (no HTTP) -----
-  # Keeps heavy background work off the web instance. ONESTATS_PROCESS_ROLE=worker makes the shared
-  # entrypoint run `python -m onestats.worker_main` instead of migrations + uvicorn. It needs the same
-  # database + encryption key as the web service; it does not need PUBLIC_BASE_URL or a health path.
-  - type: worker
-    name: onestats-worker
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
-    plan: starter             # smallest paid instance — the worker is light when idle, bursty on imports
-    region: oregon            # keep the same region as the web service and database
-    autoDeploy: true
-    envVars:
-      - key: ONESTATS_PROCESS_ROLE
-        value: worker
-      - key: ONESTATS_DB_HOST
-        fromDatabase: { name: onestats-db, property: host }
-      - key: ONESTATS_DB_PORT
-        fromDatabase: { name: onestats-db, property: port }
-      - key: ONESTATS_DB_NAME
-        fromDatabase: { name: onestats-db, property: database }
-      - key: ONESTATS_DB_USER
-        fromDatabase: { name: onestats-db, property: user }
-      - key: ONESTATS_DB_PASSWORD
-        fromDatabase: { name: onestats-db, property: password }
-      - key: ONESTATS_ENCRYPTION_KEY
-        sync: false           # set to the SAME value as the web service
       - key: ONESTATS_MEDIA_PROVIDER
         value: internal
       - key: ONESTATS_S3_BUCKET
