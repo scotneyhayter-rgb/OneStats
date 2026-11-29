@@ -2435,6 +2435,10 @@ export const api = {
     request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
   awardsPresentations: (w: string, opts: { definition_id?: string; person_id?: string }) =>
     request<AwardPresentation[]>(`/api/v1/workspaces/${w}/awards/presentations${qs(opts)}`),
+  awardsPublicExport: (w: string, organisationId: string) =>
+    request<{ auto_published: boolean; trophy_count: number; premiership_count: number; note: string;
+              trophies: { current_name: string | null; honour_board: { presentation_year: number | null; recipients: string[] }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/public-export${qs({ organisation_id: organisationId })}`),
   awardsPremiershipCabinet: (w: string, organisationId: string) =>
     request<{ premiership_count: number; premierships: { id: string; season_label: string | null;
               grade_name: string | null; competition_name: string | null; outcome: string; shared: boolean;

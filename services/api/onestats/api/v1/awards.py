@@ -27,6 +27,7 @@ from onestats.domain.awards import (
     integration,
     premierships_cab,
     presentations,
+    publish,
 )
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/awards", tags=["awards"])
@@ -398,6 +399,15 @@ def assign_design(workspace_id: UUID, body: AssignDesignBody, settings: Settings
                                      award_definition_id=body.award_definition_id,
                                      trophy_graphic_asset_id=body.trophy_graphic_asset_id,
                                      design_period_id=body.design_period_id)
+
+
+@router.get("/public-export")
+def public_export(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                  ctx: ViewCtx) -> dict[str, Any]:
+    """Prepared public bundle (approved/public records only) for the existing publishing workflow.
+    Read-only — nothing is published or deployed here."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return publish.public_export(conn, workspace_id, organisation_id)
 
 
 @router.get("/premiership-cabinet")

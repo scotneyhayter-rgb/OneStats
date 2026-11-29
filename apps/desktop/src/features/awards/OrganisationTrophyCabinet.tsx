@@ -68,6 +68,8 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const [manageOpen, setManageOpen] = useState(false);
   const [integrateOpen, setIntegrateOpen] = useState(false);
   const [historicalOpen, setHistoricalOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const canPublish = can(user, current, "award.publish.approve");
   const [addOpen, setAddOpen] = useState(false);
   const [addPreselect, setAddPreselect] = useState<string | undefined>();
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -110,6 +112,9 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
             )}
             {canDefine && (
               <Button variant="outline" onClick={() => setManageOpen(true)}>Manage Awards</Button>
+            )}
+            {canPublish && (
+              <Button variant="outline" onClick={() => setExportOpen(true)}>Public export preview</Button>
             )}
           </div>
         </div>
@@ -198,6 +203,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
         <HistoricalEntryModal w={w} organisationId={organisationId}
           onClose={() => { setHistoricalOpen(false); load(); }} />
       )}
+      {exportOpen && <PublicExportModal w={w} organisationId={organisationId} onClose={() => setExportOpen(false)} />}
       {manageOpen && (
         <ManageAwardsModal w={w} organisationId={organisationId}
           onClose={() => { setManageOpen(false); load(); }} />
@@ -871,6 +877,43 @@ function HistoricalEntryModal({ w, organisationId, onClose }:
           <Button disabled={busy} onClick={doCommit}>Commit</Button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+// --------------------------------------------------------------------------- Public export preview
+
+function PublicExportModal({ w, organisationId, onClose }:
+  { w: string; organisationId: string; onClose: () => void }) {
+  const toast = useToast();
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsPublicExport>> | null>(null);
+  useEffect(() => {
+    api.awardsPublicExport(w, organisationId).then(setData).catch((e) => toast.error(msg(e)));
+  }, [w, organisationId]);
+  return (
+    <Modal open title="Public export preview" onClose={onClose}>
+      {!data ? <p className="text-sm text-muted">Loading…</p> : (
+        <div className="space-y-2 text-sm">
+          <p className="text-xs text-muted">{data.note}</p>
+          <p>{data.trophy_count} award{data.trophy_count === 1 ? "" : "s"} with public winners ·
+            {" "}{data.premiership_count} premierships eligible for publishing.</p>
+          {data.trophy_count === 0 && (
+            <p className="text-xs text-warning">
+              Nothing is marked public yet — set “Eligible for public website” on award winners first.
+            </p>
+          )}
+          <ul className="space-y-1">
+            {data.trophies.map((t, i) => (
+              <li key={i} className="border-b border-border py-1">
+                <span className="font-medium">{t.current_name}</span>
+                <span className="ml-2 text-xs text-muted">{t.honour_board.length} public winner(s)</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-muted">Publishing to the website is a separate, manually-approved
+            step — nothing is published from here.</p>
+        </div>
+      )}
     </Modal>
   );
 }

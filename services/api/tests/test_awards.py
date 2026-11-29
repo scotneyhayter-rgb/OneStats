@@ -26,6 +26,7 @@ from onestats.domain.awards import (
     integration,
     premierships_cab,
     presentations,
+    publish,
 )
 
 settings = get_settings()
@@ -571,6 +572,33 @@ def test_cabinet_view_modes(conn):
     assert {s["season"] for s in season["seasons"]} == {"2018", "2019", "2020", "2021"}
     timeline = cabinet.org_view(conn, wid, oid, mode="historical_timeline")
     assert [e["presentation_year"] for e in timeline["events"]] == [2018, 2019, 2020, 2021]
+
+
+def test_public_export_excludes_unapproved_and_private(conn):
+    """AT-22 / Master Part 20: the public bundle includes only public_visible records and no private
+    fields; it never auto-publishes."""
+    wid = _ws(conn, "AW PUBLISH")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Best & Fairest")
+    pub_person = people.create_person(conn, wid, ACTOR, display_name="Public Winner")
+    priv_person = people.create_person(conn, wid, ACTOR, display_name="Private Winner")
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=d["id"],
+                                       presentation_year=2020, date_precision="year", public_visible=True,
+                                       citation="Outstanding season", notes="internal admin note",
+                                       recipients=[{"person_id": pub_person}])
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=d["id"],
+                                       presentation_year=2021, date_precision="year", public_visible=False,
+                                       recipients=[{"person_id": priv_person}])
+    exp = publish.public_export(conn, wid, oid)
+    assert exp["auto_published"] is False
+    board = exp["trophies"][0]["honour_board"]
+    years = {b["presentation_year"] for b in board}
+    assert years == {2020}                                   # only the public record
+    assert "Public Winner" in board[0]["recipients"]
+    # No private fields leaked anywhere in the bundle.
+    import json as _json
+    blob = _json.dumps(exp)
+    assert "internal admin note" not in blob and "Private Winner" not in blob
 
 
 def test_workspace_isolation(conn):

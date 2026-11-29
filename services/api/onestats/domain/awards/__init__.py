@@ -18,7 +18,8 @@ from onestats.domain.awards import (
     integration,
     premierships_cab,
     presentations,
+    publish,
 )
 
 __all__ = ["cabinet", "candidates", "definitions", "design_periods", "designs", "heritage",
-           "historical", "integration", "premierships_cab", "presentations"]
+           "historical", "integration", "premierships_cab", "presentations", "publish"]
