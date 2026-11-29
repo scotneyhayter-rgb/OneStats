@@ -9,6 +9,27 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
 
+  // Split stable third-party code into its own cacheable chunks so a normal app deploy doesn't force
+  // browsers to re-download React/router/icons, and the app chunk stays smaller.
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("lucide-react")) return "icons";
+          if (
+            id.includes("react-router") ||
+            id.includes("react-dom") ||
+            /[\\/]react[\\/]/.test(id) ||
+            id.includes("scheduler")
+          )
+            return "react-vendor";
+          return "vendor";
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
