@@ -593,6 +593,20 @@ def confirm_candidate(workspace_id: UUID, definition_id: UUID, body: ConfirmCand
             raise _err(exc) from exc
 
 
+@router.get("/presentations/{presentation_id}/decision-snapshot")
+def decision_snapshot(workspace_id: UUID, presentation_id: UUID, settings: SettingsDep,
+                      ctx: ViewCtx) -> dict[str, Any] | None:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return candidates.get_snapshot(conn, workspace_id, presentation_id)
+
+
+@router.get("/presentations/{presentation_id}/discrepancy")
+def decision_discrepancy(workspace_id: UUID, presentation_id: UUID, settings: SettingsDep,
+                         ctx: VerifyCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return candidates.check_discrepancy(conn, workspace_id, presentation_id)
+
+
 @router.post("/presentations/bulk-verify")
 def bulk_verify(workspace_id: UUID, body: BulkVerifyBody, settings: SettingsDep,
                 ctx: VerifyCtx) -> dict[str, Any]:

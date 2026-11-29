@@ -76,8 +76,10 @@ candidates are suggestions, never official.
 - **Professional trophy artwork & actual photos** — only representative SVG placeholders ship; see
   `docs/awards/ASSET_MANIFEST.md`. Period-specific art and photo uploads via a Design Studio are outstanding.
 - **Advanced Report Builder breadth (Part 13)** — points/voting/hybrid/nested-logic/weighted formulas,
-  comparison (Most Improved), reusable season params and immutable decision snapshots (Part 14) are not
-  yet built; Phase 7 links a saved report and computes/confirms candidates over the existing engine.
+  comparison (Most Improved) and reusable season params are not yet built; Phase 7 links a saved report
+  and computes/confirms candidates over the existing engine. **Immutable decision snapshots (Part 14) ARE
+  implemented** (migration `0082`: `award_decision_snapshot`, written on confirm; a read-only discrepancy
+  check re-evaluates without ever rewriting the recorded winner).
 - **Award lifecycle wizard (Part 4)** — in-place version **correction vs rename** is now implemented
   (migration `0081`: `change_type`/`change_reason`; `definitions.correct_version`; a rename-vs-correction
   choice in the UI). The fuller wizard branching (dedication / sponsor change / qualification change /

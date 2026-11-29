@@ -625,6 +625,24 @@ def test_version_correction_is_in_place_not_a_rename(conn):
         ["Batting Average Award", "Terry Bond Batting Average Trophy"]
 
 
+def test_confirmed_candidate_writes_immutable_decision_snapshot(conn):
+    """Master Part 14: confirming a calculated winner records an immutable decision snapshot; the
+    discrepancy check re-evaluates without changing anything."""
+    wid = _ws(conn, "AW SNAPSHOT")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Batting Average",
+                                      award_kind="statistical")
+    person = people.create_person(conn, wid, ACTOR, display_name="Top Bat")
+    pres = candidates.confirm_candidate(conn, wid, ACTOR, UUID(d["id"]), person_id=person,
+                                        season_label="2023")
+    snap = candidates.get_snapshot(conn, wid, UUID(pres["id"]))
+    assert snap is not None and snap["selected_person_id"] == str(person)
+    assert snap["method"] == "statistical" and snap["season_label"] == "2023"
+    # No linked report → discrepancy check is honest (nothing to re-check), never mutates.
+    disc = candidates.check_discrepancy(conn, wid, UUID(pres["id"]))
+    assert disc["has_snapshot"] is True and disc["discrepancy"] is False
+
+
 def test_workspace_isolation(conn):
     """AT-21: an award in one workspace is invisible from another (FORCE RLS)."""
     wid_a = _ws(conn, "AW WS A")

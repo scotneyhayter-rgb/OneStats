@@ -89,14 +89,59 @@ def confirm_candidate(conn: Connection, workspace_id: UUID, actor: str, award_de
     if d is None:
         raise ValueError("definition_not_found")
     rid = saved_report_id or _linked_report_id(conn, d)
-    snapshot = json.dumps({"method": "statistical", "saved_report_id": str(rid) if rid else None,
-                           "season_label": season_label, "presentation_year": presentation_year})
-    return presentations.create_presentation(
+    # Compute the candidate basis (read-only) so the decision can be snapshotted immutably.
+    basis = calculate_candidates(conn, workspace_id, award_definition_id, saved_report_id=rid,
+                                 season_label=season_label, presentation_year=presentation_year)
+    note = json.dumps({"method": "statistical", "saved_report_id": str(rid) if rid else None,
+                       "season_label": season_label, "presentation_year": presentation_year})
+    pres = presentations.create_presentation(
         conn, workspace_id, actor, organisation_id=UUID(d["organisation_id"]),
         award_definition_id=award_definition_id, award_version_id=award_version_id,
         determination_method="statistical", saved_report_id=rid, season_label=season_label,
         presentation_year=presentation_year,
         date_precision="season" if season_label else ("year" if presentation_year else "unknown"),
-        statistical_achievement=statistical_achievement or snapshot, citation=citation,
+        statistical_achievement=statistical_achievement or note, citation=citation,
         verification_status=verification_status, source_system="award_calculation", source_ref=rid,
         recipients=[{"person_id": person_id, "recipient_type": "player"}])
+    # Immutable decision snapshot (Master Part 14) — never updated afterwards.
+    conn.execute(
+        text("INSERT INTO award_decision_snapshot(workspace_id, award_presentation_id, "
+             "award_definition_id, award_version_id, saved_report_id, season_label, method, "
+             "selected_person_id, candidate_results, created_by) "
+             "VALUES (:w,:p,:d,:v,:r,:s,'statistical',:sel,CAST(:c AS jsonb),:by)"),
+        {"w": workspace_id, "p": pres["id"], "d": award_definition_id, "v": award_version_id, "r": rid,
+         "s": season_label, "sel": person_id, "c": json.dumps(basis.get("candidates", [])), "by": actor})
+    return pres
+
+
+def get_snapshot(conn: Connection, workspace_id: UUID, presentation_id: UUID) -> dict[str, Any] | None:
+    r = conn.execute(
+        text("SELECT * FROM award_decision_snapshot WHERE workspace_id=:w AND award_presentation_id=:p"),
+        {"w": workspace_id, "p": presentation_id}).mappings().first()
+    return {k: (str(v) if isinstance(v, UUID) else v) for k, v in dict(r).items()} if r else None
+
+
+def check_discrepancy(conn: Connection, workspace_id: UUID, presentation_id: UUID) -> dict[str, Any]:
+    """Re-run the recorded report and compare the current top candidate to the snapshot's selected
+    recipient. Never changes anything — just surfaces a discrepancy for human review (Master Part 14)."""
+    snap = get_snapshot(conn, workspace_id, presentation_id)
+    if snap is None:
+        return {"has_snapshot": False, "discrepancy": False,
+                "note": "No decision snapshot (not a calculated award)."}
+    if not snap.get("saved_report_id"):
+        return {"has_snapshot": True, "discrepancy": False, "note": "No linked report to re-check."}
+    current = calculate_candidates(conn, workspace_id, UUID(snap["award_definition_id"]),
+                                   saved_report_id=snap["saved_report_id"],
+                                   season_label=snap.get("season_label"))
+    cands = current.get("candidates", [])
+    if not cands:
+        return {"has_snapshot": True, "discrepancy": False,
+                "recorded_winner": snap.get("selected_person_id"),
+                "note": "Insufficient current data to re-evaluate — no discrepancy asserted."}
+    top = cands[0]
+    discrepancy = top.get("person_id") not in (None, snap.get("selected_person_id"))
+    return {"has_snapshot": True, "discrepancy": discrepancy,
+            "recorded_winner": snap.get("selected_person_id"),
+            "current_top": {"person_id": top.get("person_id"), "name": top.get("name")},
+            "note": ("Current data now ranks a different recipient first — review."
+                     if discrepancy else "Current top candidate still matches the recorded winner.")}
