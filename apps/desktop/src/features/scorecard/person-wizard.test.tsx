@@ -15,6 +15,10 @@ const H = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/api", () => ({ ApiError: class ApiError extends Error {}, api: { ...H } }));
 
+// the wizard reads the current workspace to decide club-vs-country affiliation labelling
+const WS = vi.hoisted(() => ({ current: { id: "w", name: "RMCC", type: "club" } as { id: string; name: string; type: string } }));
+vi.mock("../../lib/workspace-context", () => ({ useWorkspace: () => ({ current: WS.current }) }));
+
 import { PlayerSelect } from "./PlayerSelect";
 
 const NAMES: Record<string, string> = { new1: "Tony Cacciola", ex1: "Tony Caccia" };
@@ -39,8 +43,13 @@ const CLUBS = [
   { id: "c2", name: "Riverside CC", short_name: null, kind: "club", is_historical: false, status: "active", notes: null, merged_into_id: null, source_system: null, source_ref: null },
   { id: "a1", name: "District Association", short_name: null, kind: "association", is_historical: false, status: "active", notes: null, merged_into_id: null, source_system: null, source_ref: null },
 ];
+const COUNTRIES = [
+  { id: "n1", name: "Australia", short_name: "AUS", kind: "intl_team", is_historical: false, status: "active", notes: null, merged_into_id: null, source_system: null, source_ref: null },
+  { id: "n2", name: "England", short_name: "ENG", kind: "intl_team", is_historical: false, status: "active", notes: null, merged_into_id: null, source_system: null, source_ref: null },
+];
 beforeEach(() => {
   Object.values(H).forEach((fn) => fn.mockReset());
+  WS.current = { id: "w", name: "RMCC", type: "club" };
   H.listOrganisations.mockResolvedValue(CLUBS);   // club picker source
   H.createAffiliation.mockResolvedValue({});
 });
@@ -113,6 +122,27 @@ describe("universal Create Person wizard", () => {
     await user.type(within(dialog).getByLabelText(/Filter clubs/i), "district");
     await waitFor(() => expect(within(dialog).queryByRole("button", { name: /Northside CC/i })).toBeNull());
     expect(within(dialog).queryByRole("button", { name: /District Association/i })).toBeTruthy();
+  });
+
+  it("affiliates to a country (intl_team) instead of a club in an international workspace", async () => {
+    WS.current = { id: "w", name: "International Men's Cricket", type: "international" };
+    H.listOrganisations.mockResolvedValue(COUNTRIES);
+    H.listPeople.mockResolvedValue([]);
+    H.createPerson.mockResolvedValue({ id: "new1" });
+    H.identityCandidates.mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<Harness onChange={() => {}} roleLabel="Player" />);
+    const dialog = await openCreate(user, "Don Bradman");
+
+    // the field is labelled for countries, filters countries, and lists the national sides
+    expect(within(dialog).getByText(/Country \/ National team/i)).toBeTruthy();
+    expect(within(dialog).getByLabelText(/Filter countries/i)).toBeTruthy();
+    await user.click(await within(dialog).findByRole("button", { name: /Australia/i }));  // pick a country
+    await user.click(within(dialog).getByRole("button", { name: /Create Person/i }));
+
+    await waitFor(() => expect(H.createAffiliation).toHaveBeenCalled());
+    const body = H.createAffiliation.mock.calls[0][1] as { person_id: string; organisation_id: string };
+    expect(body).toMatchObject({ person_id: "new1", organisation_id: "n1" });
   });
 
   it("cancelling creates nothing", async () => {

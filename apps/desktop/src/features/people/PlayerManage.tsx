@@ -25,7 +25,8 @@ import { AttrAdder } from "./PeopleManagement";
 const AFFILIATION_ROLES = ["player", "captain", "coach", "umpire", "scorer", "administrator", "selector", "official", "member", "other"];
 
 export function PlayerManage() {
-  const { workspaceId, canManage } = useManage();
+  const { workspaceId, canManage, workspace } = useManage();
+  const isIntl = workspace?.type === "international";
   const { personId = "" } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
@@ -326,7 +327,7 @@ export function PlayerManage() {
               {/* Left: clubs + attributes */}
               <div className="flex flex-col gap-4">
                 <section className="rounded-[12px] border border-border p-4">
-                  <h3 className={sectionH}>Club &amp; team affiliations</h3>
+                  <h3 className={sectionH}>{isIntl ? "Country & team affiliations" : "Club & team affiliations"}</h3>
                   {(view?.affiliations ?? []).length === 0 ? (
                     <p className="text-sm text-muted-foreground">No recorded affiliations.</p>
                   ) : (
@@ -379,7 +380,7 @@ export function PlayerManage() {
                       <p className="mb-2 text-xs font-medium">Affiliate this player to a club</p>
                       <div className="flex flex-col gap-2">
                         <Select value={affOrg} onChange={(e) => setAffOrg(e.target.value)} className="h-8 text-sm">
-                          <option value="">— choose club —</option>
+                          <option value="">{isIntl ? "— choose country —" : "— choose club —"}</option>
                           {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                         </Select>
                         <div className="flex flex-wrap gap-2">
