@@ -25,7 +25,8 @@ _DEF_META = ("statistical_classification", "category", "commenced_season", "comm
              "commenced_precision", "notes")
 _VER_FIELDS = ("short_name", "sponsor", "determination_method", "qualification_criteria",
                "applicable_grade_scope", "effective_from_season", "effective_from_date",
-               "effective_to_season", "effective_to_date", "precision", "saved_report_id")
+               "effective_to_season", "effective_to_date", "precision", "saved_report_id",
+               "change_type", "change_reason")
 
 
 def _slug(s: str) -> str:
@@ -187,6 +188,36 @@ def add_version(conn: Connection, workspace_id: UUID, actor: str, definition_id:
                                                      "definition_id": str(definition_id)})
     return _s(dict(conn.execute(text("SELECT * FROM award_version WHERE id=:id"),
                                 {"id": vid}).mappings().first()))
+
+
+def correct_version(conn: Connection, workspace_id: UUID, actor: str, version_id: UUID,
+                    **fields: Any) -> dict[str, Any]:
+    """Correct a version IN PLACE (Master Part 4) — e.g. fix a spelling in the official name. Unlike a
+    rename this creates NO new version and does not supersede anything, so earlier presentations pointing
+    at this version simply show the corrected text. Audited; previous values preserved in the audit log."""
+    before = conn.execute(text("SELECT * FROM award_version WHERE id=:id"),
+                          {"id": version_id}).mappings().first()
+    if before is None:
+        raise ValueError("version_not_found")
+    if "official_name" in fields and not (fields["official_name"] or "").strip():
+        raise ValueError("official_name_required")
+    allowed = ("official_name", *_VER_FIELDS)
+    sets, params = [], {"id": version_id}
+    for k in allowed:
+        if k in fields and fields[k] is not None:
+            sets.append(f"{k}=:{k}")
+            params[k] = fields[k]
+    if sets:
+        if "change_type" not in params:
+            sets.append("change_type='correction'")
+        sets.append("updated_at=now()")
+        conn.execute(text(f"UPDATE award_version SET {', '.join(sets)} WHERE id=:id"), params)
+        audit.write_audit(conn, workspace_id, actor, "awards.version_corrected", entity="award_version",
+                          entity_id=str(version_id),
+                          before={"official_name": before["official_name"]},
+                          after={k: params[k] for k in params if k != "id"})
+    return _s(dict(conn.execute(text("SELECT * FROM award_version WHERE id=:id"),
+                                {"id": version_id}).mappings().first()))
 
 
 def list_versions(conn: Connection, definition_id: UUID) -> list[dict[str, Any]]:

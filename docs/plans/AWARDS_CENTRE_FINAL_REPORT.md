@@ -78,8 +78,10 @@ candidates are suggestions, never official.
 - **Advanced Report Builder breadth (Part 13)** — points/voting/hybrid/nested-logic/weighted formulas,
   comparison (Most Improved), reusable season params and immutable decision snapshots (Part 14) are not
   yet built; Phase 7 links a saved report and computes/confirms candidates over the existing engine.
-- **Award lifecycle wizard (Part 4)** — rename-vs-correction-vs-sponsor… branching, and in-place version
-  correction, beyond the current "rename = new version".
+- **Award lifecycle wizard (Part 4)** — in-place version **correction vs rename** is now implemented
+  (migration `0081`: `change_type`/`change_reason`; `definitions.correct_version`; a rename-vs-correction
+  choice in the UI). The fuller wizard branching (dedication / sponsor change / qualification change /
+  physical-trophy replacement, each with a preview of affected presentations) is still outstanding.
 - **Per-historical-version cabinet graphics (Part 9)**, QR codes (Part 19), Virtual Trophy Room page
   (Part 19), OCR/Trove research extensions (Part 17), perpetual-register-specific screens (Part 10),
   and static public-site generation/GitHub publishing (Part 20) — the export payload is prepared but the

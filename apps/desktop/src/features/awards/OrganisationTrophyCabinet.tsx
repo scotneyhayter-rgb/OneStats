@@ -344,25 +344,49 @@ function RenameModal({ w, def, onClose, onDone }:
   const toast = useToast();
   const [name, setName] = useState("");
   const [fromSeason, setFromSeason] = useState("");
+  const [mode, setMode] = useState<"rename" | "correction">("rename");
   const [busy, setBusy] = useState(false);
+  const currentVersion = def.versions.find((v) => v.status === "active") ?? def.versions[def.versions.length - 1];
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      if (mode === "correction" && currentVersion) {
+        await api.awardsCorrectVersion(w, currentVersion.id, { official_name: name.trim() });
+        toast.success("Name corrected in place");
+      } else {
+        await api.awardsAddVersion(w, def.id, {
+          official_name: name.trim(), effective_from_season: fromSeason.trim() || undefined,
+          change_type: "rename",
+        });
+        toast.success("Award renamed (new historical version)");
+      }
+      onDone();
+    } catch (e) { toast.error(msg(e)); setBusy(false); }
+  };
+
   return (
-    <Modal open title={`Rename “${def.current_name}”`} onClose={onClose}>
+    <Modal open title={`Change “${def.current_name}”`} onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-sm text-muted">
-          Creates a new historical version. Earlier winners keep the previous name.
-        </p>
-        <Input placeholder="New official name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Input placeholder="Effective from season (e.g. 2015) — optional" value={fromSeason}
-          onChange={(e) => setFromSeason(e.target.value)} />
-        <Button disabled={busy || !name.trim()} onClick={async () => {
-          setBusy(true);
-          try {
-            await api.awardsAddVersion(w, def.id, {
-              official_name: name.trim(), effective_from_season: fromSeason.trim() || undefined,
-            });
-            toast.success("Award renamed (new version)"); onDone();
-          } catch (e) { toast.error(msg(e)); setBusy(false); }
-        }}>Save new name</Button>
+        <div className="flex flex-col gap-1 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="radio" checked={mode === "rename"} onChange={() => setMode("rename")} />
+            Rename — a new historical version (earlier winners keep the previous name)
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" checked={mode === "correction"} onChange={() => setMode("correction")} />
+            Correct the current name in place (spelling fix — no new version)
+          </label>
+        </div>
+        <Input placeholder={mode === "rename" ? "New official name" : "Corrected name"} value={name}
+          onChange={(e) => setName(e.target.value)} />
+        {mode === "rename" && (
+          <Input placeholder="Effective from season (e.g. 2015) — optional" value={fromSeason}
+            onChange={(e) => setFromSeason(e.target.value)} />
+        )}
+        <Button disabled={busy || !name.trim()} onClick={save}>
+          {mode === "rename" ? "Save new name" : "Save correction"}
+        </Button>
       </div>
     </Modal>
   );

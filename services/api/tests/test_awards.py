@@ -601,6 +601,30 @@ def test_public_export_excludes_unapproved_and_private(conn):
     assert "internal admin note" not in blob and "Private Winner" not in blob
 
 
+def test_version_correction_is_in_place_not_a_rename(conn):
+    """Master Part 4: a spelling correction edits the current version in place (no new version), whereas a
+    rename creates a distinct historical version."""
+    wid = _ws(conn, "AW CORRECT VER")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Bating Average Award")  # typo
+    did = UUID(d["id"])
+    assert len(d["versions"]) == 1
+    vid = UUID(d["versions"][0]["id"])
+    # Correction: fix the spelling IN PLACE — still one version.
+    definitions.correct_version(conn, wid, ACTOR, vid, official_name="Batting Average Award")
+    after = definitions.get_definition(conn, did)
+    assert len(after["versions"]) == 1 and after["current_name"] == "Batting Average Award"
+    assert after["versions"][0]["change_type"] == "correction"
+    # Rename: a NEW historical version.
+    definitions.add_version(conn, wid, ACTOR, did, official_name="Terry Bond Batting Average Trophy",
+                            change_type="rename")
+    after2 = definitions.get_definition(conn, did)
+    assert len(after2["versions"]) == 2
+    assert [v["official_name"] for v in after2["versions"]] == \
+        ["Batting Average Award", "Terry Bond Batting Average Trophy"]
+
+
 def test_workspace_isolation(conn):
     """AT-21: an award in one workspace is invisible from another (FORCE RLS)."""
     wid_a = _ws(conn, "AW WS A")

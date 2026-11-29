@@ -42,7 +42,7 @@ DesignCtx = Annotated[RequestContext, Depends(require_permission("trophy.design.
 HeritageCtx = Annotated[RequestContext, Depends(require_permission("heritage.manage"))]
 
 _NOT_FOUND = {"definition_not_found", "presentation_not_found", "recognition_not_found",
-              "honour_not_found", "premiership_not_found"}
+              "honour_not_found", "premiership_not_found", "version_not_found"}
 
 
 def _engine(settings):
@@ -108,7 +108,21 @@ class VersionCreate(BaseModel):
     effective_to_date: date | None = None
     precision: str | None = Field(default=None, pattern="^(exact|season|year|approx|unknown)$")
     saved_report_id: UUID | None = None
+    change_type: str | None = None
+    change_reason: str | None = None
     supersede_current: bool = True
+
+
+class VersionCorrect(BaseModel):
+    official_name: str | None = None
+    short_name: str | None = None
+    sponsor: str | None = None
+    determination_method: str | None = None
+    qualification_criteria: str | None = None
+    applicable_grade_scope: str | None = None
+    effective_from_season: str | None = None
+    effective_to_season: str | None = None
+    change_reason: str | None = None
 
 
 class RetireBody(BaseModel):
@@ -476,6 +490,18 @@ def add_version(workspace_id: UUID, definition_id: UUID, body: VersionCreate, se
                 raise ValueError("definition_not_found")
             return definitions.add_version(conn, workspace_id, str(ctx.user["id"]), definition_id,
                                            **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.patch("/versions/{version_id}")
+def correct_version(workspace_id: UUID, version_id: UUID, body: VersionCorrect, settings: SettingsDep,
+                    ctx: DefineCtx) -> dict[str, Any]:
+    """Correct a version in place (spelling fix etc.) — NOT a rename, so no new historical version."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return definitions.correct_version(conn, workspace_id, str(ctx.user["id"]), version_id,
+                                               **body.model_dump(exclude_none=True))
         except ValueError as exc:
             raise _err(exc) from exc
 

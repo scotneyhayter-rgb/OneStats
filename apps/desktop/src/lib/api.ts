@@ -2467,6 +2467,8 @@ export const api = {
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}`, { method: "PATCH", body }),
   awardsAddVersion: (w: string, definitionId: string, body: Record<string, unknown>) =>
     request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
+  awardsCorrectVersion: (w: string, versionId: string, body: Record<string, unknown>) =>
+    request<AwardVersion>(`/api/v1/workspaces/${w}/awards/versions/${versionId}`, { method: "PATCH", body }),
   awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
   awardsCalculateCandidates: (w: string, definitionId: string, body: Record<string, unknown>) =>
