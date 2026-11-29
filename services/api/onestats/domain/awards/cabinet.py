@@ -101,6 +101,60 @@ def organisation_cabinet(conn: Connection, workspace_id: UUID, organisation_id: 
     return out
 
 
+def person_cabinet(conn: Connection, workspace_id: UUID, person_id: UUID) -> dict[str, Any]:
+    """A person's Trophy Cabinet — every award presented to them, across every organisation (incl.
+    predecessor clubs), reading the same canonical presentations as the Org Cabinet (single source of
+    truth, Master §5). Each entry carries the historically correct award name for its year. Totals are
+    broken down by award kind; nothing is inferred."""
+    rows = presentations.list_for_person(conn, workspace_id, person_id)
+    def_cache: dict[str, dict[str, Any]] = {}
+    org_cache: dict[str, str | None] = {}
+    out: list[dict[str, Any]] = []
+    by_kind: dict[str, int] = {}
+    for p in rows:
+        if p is None:
+            continue
+        did = p["award_definition_id"]
+        d = def_cache.get(did)
+        if d is None:
+            d = definitions.get_definition(conn, UUID(did))
+            def_cache[did] = d
+        if d is None:
+            continue
+        version_name = d["current_name"]
+        if p.get("award_version_id"):
+            v = next((v for v in d["versions"] if v["id"] == p["award_version_id"]), None)
+            if v:
+                version_name = v["official_name"]
+        oid = p["organisation_id"]
+        if oid not in org_cache:
+            org_cache[oid] = _org_name(conn, UUID(oid))
+        # This person's role on the presentation (recipient vs joint_recipient).
+        role = next((r.get("role") for r in p.get("recipients", []) if r.get("person_id") == str(person_id)),
+                    "recipient")
+        by_kind[d["award_kind"]] = by_kind.get(d["award_kind"], 0) + 1
+        out.append({
+            "presentation_id": p["id"],
+            "award_definition_id": did,
+            "award_name": version_name,           # historically correct name for the year
+            "current_name": d["current_name"],
+            "award_kind": d["award_kind"],
+            "organisation_id": oid,
+            "organisation_name": org_cache[oid],
+            "presentation_year": p.get("presentation_year"),
+            "season_label": p.get("season_label"),
+            "presentation_status": p.get("presentation_status"),
+            "verification_status": p.get("verification_status"),
+            "determination_method": p.get("determination_method"),
+            "citation": p.get("citation"),
+            "role": role,
+            "joint_with": [r.get("name") for r in p.get("recipients", [])
+                           if r.get("person_id") != str(person_id)],
+        })
+    out.sort(key=lambda a: (a.get("presentation_year") or 0), reverse=True)
+    return {"total": len(out), "by_kind": by_kind, "presentations": out}
+
+
 def trophy_detail(conn: Connection, workspace_id: UUID, definition_id: UUID) -> dict[str, Any] | None:
     d = definitions.get_definition(conn, definition_id)
     if d is None:

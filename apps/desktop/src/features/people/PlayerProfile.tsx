@@ -15,6 +15,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Select } from "../../components/ui/select";
+import { PlayerTrophyCabinet } from "../awards/PlayerTrophyCabinet";
 import { ResearchThisButton } from "../research/ResearchThisButton";
 import { api, ApiError, type PlayerAnalysis, type PlayerFullProfile } from "../../lib/api";
 import { formatDate, useDateStyle } from "../../lib/dates";
@@ -937,6 +938,10 @@ export function PlayerProfile() {
                   </>
                 )}
                 <p className="text-xs text-muted-foreground">Honours are explicitly recorded and authorised — never inferred from statistics.</p>
+                <div className="mt-4 border-t border-border pt-3">
+                  <h3 className="mb-2 text-sm font-semibold">Trophy Cabinet</h3>
+                  {personId && <PlayerTrophyCabinet personId={personId} />}
+                </div>
               </>
             );
           })()}

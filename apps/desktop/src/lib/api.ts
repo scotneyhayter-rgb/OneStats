@@ -1585,6 +1585,28 @@ export interface CabinetTrophy {
     recipients: (string | null)[];
   } | null;
 }
+export interface PersonCabinetEntry {
+  presentation_id: string;
+  award_definition_id: string;
+  award_name: string | null;
+  current_name: string | null;
+  award_kind: string;
+  organisation_id: string;
+  organisation_name: string | null;
+  presentation_year: number | null;
+  season_label: string | null;
+  presentation_status: string;
+  verification_status: string;
+  determination_method: string;
+  citation: string | null;
+  role: string;
+  joint_with: (string | null)[];
+}
+export interface PersonCabinet {
+  total: number;
+  by_kind: Record<string, number>;
+  presentations: PersonCabinetEntry[];
+}
 export interface DesignPeriod {
   id: string;
   organisation_id: string;
@@ -2370,6 +2392,8 @@ export const api = {
     request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
   awardsPresentations: (w: string, opts: { definition_id?: string; person_id?: string }) =>
     request<AwardPresentation[]>(`/api/v1/workspaces/${w}/awards/presentations${qs(opts)}`),
+  awardsPersonCabinet: (w: string, personId: string) =>
+    request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
   awardsDesignPeriods: (w: string, organisationId: string) =>
     request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
   awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>

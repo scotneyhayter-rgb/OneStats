@@ -234,6 +234,37 @@ def test_cabinet_shows_both_names_and_renamed_flag(conn):
     assert row["current_name"] == "Terry Bond Batting Average Trophy"
 
 
+def test_person_cabinet_spans_orgs_same_canonical_records(conn):
+    """Phase 6 / Master §5: a person's Trophy Cabinet reads the same canonical presentations as the Org
+    Cabinet, across organisations, with the historically correct name for each year."""
+    wid = _ws(conn, "AW PERSON CAB")
+    club_a = organisations.create_organisation(conn, wid, ACTOR, name="Alpha CC")
+    club_b = organisations.create_organisation(conn, wid, ACTOR, name="Beta CC")
+    person = people.create_person(conn, wid, ACTOR, display_name="Multi Club")
+    other = people.create_person(conn, wid, ACTOR, display_name="Team Mate")
+    da = definitions.create_definition(conn, wid, ACTOR, organisation_id=club_a,
+                                       official_name="Alpha Batting Award", effective_to_season="2014")
+    definitions.add_version(conn, wid, ACTOR, da["id"], official_name="Alpha Memorial Batting Trophy",
+                            effective_from_season="2015")
+    db = definitions.create_definition(conn, wid, ACTOR, organisation_id=club_b,
+                                       official_name="Beta Club Champion")
+    # 2008 Alpha award (resolves to the OLD name); 2020 Beta joint award.
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=club_a, award_definition_id=da["id"],
+                                       presentation_year=2008, date_precision="year",
+                                       recipients=[{"person_id": person}])
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=club_b, award_definition_id=db["id"],
+                                       presentation_year=2020, determination_method="committee",
+                                       recipients=[{"person_id": other, "role": "recipient"},
+                                                   {"person_id": person, "role": "joint_recipient"}])
+    cab = cabinet.person_cabinet(conn, wid, person)
+    assert cab["total"] == 2
+    by_year = {e["presentation_year"]: e for e in cab["presentations"]}
+    assert by_year[2008]["award_name"] == "Alpha Batting Award"      # historical name, not the 2015 one
+    assert by_year[2008]["organisation_name"] == "Alpha CC"
+    assert by_year[2020]["role"] == "joint_recipient"
+    assert "Team Mate" in by_year[2020]["joint_with"]
+
+
 def test_merged_club_shows_predecessor_awards_without_reassigning(conn):
     """Merged clubs (e.g. Moyston + Rhymney -> Rhymney/Moyston, 1994/95): predecessor awards stay bound
     to the predecessor org, and the merged club's cabinet can optionally include them, labelled."""

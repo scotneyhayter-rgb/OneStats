@@ -199,6 +199,12 @@ def applicable_version(workspace_id: UUID, definition_id: UUID, settings: Settin
         return definitions.applicable_version(conn, definition_id, year=year, season=season)
 
 
+@router.get("/person/{person_id}/cabinet")
+def person_cabinet(workspace_id: UUID, person_id: UUID, settings: SettingsDep, ctx: ViewCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return cabinet.person_cabinet(conn, workspace_id, person_id)
+
+
 @router.get("/presentations")
 def list_presentations(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx,
                        definition_id: UUID | None = None, person_id: UUID | None = None) -> list[dict[str, Any]]:
