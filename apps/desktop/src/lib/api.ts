@@ -1567,6 +1567,8 @@ export interface CabinetTrophy {
   id: string;
   code: string;
   organisation_id: string;
+  organisation_name?: string | null;
+  is_predecessor?: boolean;
   award_kind: string;
   statistical_classification: string | null;
   status: string;
@@ -2357,8 +2359,8 @@ export const api = {
   },
 
   // --- Awards Centre & Trophy Cabinet (Phase 2) ---
-  awardsCabinet: (w: string, organisationId: string, includeRetired = true) =>
-    request<CabinetTrophy[]>(`/api/v1/workspaces/${w}/awards/cabinet${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
+  awardsCabinet: (w: string, organisationId: string, opts: { includeRetired?: boolean; includePredecessors?: boolean } = {}) =>
+    request<CabinetTrophy[]>(`/api/v1/workspaces/${w}/awards/cabinet${qs({ organisation_id: organisationId, include_retired: opts.includeRetired ?? true, include_predecessors: opts.includePredecessors ?? false })}`),
   awardsDefinitions: (w: string, organisationId?: string, includeRetired = true) =>
     request<AwardDefinition[]>(`/api/v1/workspaces/${w}/awards/definitions${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
   awardsDefinition: (w: string, definitionId: string) =>

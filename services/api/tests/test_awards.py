@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 
 from onestats.core.config import get_settings
 from onestats.db.workspace import set_workspace
-from onestats.domain import organisations, people, teams
+from onestats.domain import organisations, people, relationships, teams
 from onestats.domain.awards import cabinet, definitions, design_periods, presentations
 
 settings = get_settings()
@@ -232,6 +232,47 @@ def test_cabinet_shows_both_names_and_renamed_flag(conn):
     assert "Batting Average Award" in row["historical_names"]
     assert "Terry Bond Batting Average Trophy" in row["historical_names"]
     assert row["current_name"] == "Terry Bond Batting Average Trophy"
+
+
+def test_merged_club_shows_predecessor_awards_without_reassigning(conn):
+    """Merged clubs (e.g. Moyston + Rhymney -> Rhymney/Moyston, 1994/95): predecessor awards stay bound
+    to the predecessor org, and the merged club's cabinet can optionally include them, labelled."""
+    wid = _ws(conn, "AW MERGER")
+    moyston = organisations.create_organisation(conn, wid, ACTOR, name="Moyston CC")
+    rhymney = organisations.create_organisation(conn, wid, ACTOR, name="Rhymney CC")
+    merged = organisations.create_organisation(conn, wid, ACTOR, name="Rhymney/Moyston CC")
+    relationships.create_relationship(conn, wid, ACTOR, from_org_id=moyston, to_org_id=merged,
+                                      rel_type="amalgamation", valid_to="1994-06-30")
+    relationships.create_relationship(conn, wid, ACTOR, from_org_id=rhymney, to_org_id=merged,
+                                      rel_type="amalgamation", valid_to="1994-06-30")
+    # Each club's own historical award.
+    md = definitions.create_definition(conn, wid, ACTOR, organisation_id=moyston,
+                                       official_name="Moyston Batting Average Award")
+    definitions.create_definition(conn, wid, ACTOR, organisation_id=merged,
+                                  official_name="Rhymney/Moyston Club Champion")
+    p = people.create_person(conn, wid, ACTOR, display_name="Pre Merger Player")
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=moyston,
+                                       award_definition_id=md["id"], presentation_year=1990,
+                                       date_precision="year", recipients=[{"person_id": p}])
+
+    # The merged club's own cabinet excludes predecessor awards by default.
+    own = cabinet.organisation_cabinet(conn, wid, merged)
+    assert [t["current_name"] for t in own] == ["Rhymney/Moyston Club Champion"]
+
+    # With predecessors included, Moyston's award appears — tagged to Moyston, NOT reassigned.
+    full = cabinet.organisation_cabinet(conn, wid, merged, include_predecessors=True)
+    names = {t["current_name"] for t in full}
+    assert "Moyston Batting Average Award" in names and "Rhymney/Moyston Club Champion" in names
+    moyston_row = next(t for t in full if t["current_name"] == "Moyston Batting Average Award")
+    assert moyston_row["is_predecessor"] is True
+    assert moyston_row["organisation_id"] == str(moyston)        # still a Moyston award
+    assert moyston_row["organisation_name"] == "Moyston CC"
+    # predecessor_org_ids resolves both predecessors regardless of edge direction.
+    preds = set(cabinet.predecessor_org_ids(conn, merged))
+    assert preds == {moyston, rhymney}
+    # Moyston's own cabinet is unchanged and never shows the merged club's awards.
+    assert [t["current_name"] for t in cabinet.organisation_cabinet(conn, wid, moyston)] \
+        == ["Moyston Batting Average Award"]
 
 
 def test_workspace_isolation(conn):

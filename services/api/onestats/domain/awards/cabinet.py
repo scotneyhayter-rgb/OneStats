@@ -11,13 +11,43 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from onestats.domain.awards import definitions, presentations
 
+# Lineage edges that make the *other* organisation a predecessor whose award history a merged club may
+# display (Master Part 9: "explicitly selected predecessor orgs"; Part 4/10: continuation after merger).
+_LINEAGE = ("merger", "amalgamation", "predecessor", "successor")
 
-def organisation_cabinet(conn: Connection, workspace_id: UUID, organisation_id: UUID,
-                         *, include_retired: bool = True) -> list[dict[str, Any]]:
+
+def _org_name(conn: Connection, org_id: UUID) -> str | None:
+    return conn.execute(text("SELECT name FROM organisation WHERE id=:o"), {"o": org_id}).scalar_one_or_none()
+
+
+def predecessor_org_ids(conn: Connection, organisation_id: UUID) -> list[UUID]:
+    """Distinct organisations joined to this one by a non-void lineage edge (either direction).
+
+    These are the merged club's predecessors (e.g. Moyston & Rhymney for Rhymney/Moyston). Their awards
+    always stay bound to them — this only lets the merged club's cabinet *include* their history; nothing
+    is reassigned. Direct edges only for now (multi-hop lineage is a later refinement)."""
+    rows = conn.execute(
+        text("SELECT from_org_id, to_org_id FROM organisation_relationship "
+             "WHERE is_void = false AND rel_type = ANY(:types) "
+             "AND (:o IN (from_org_id, to_org_id))"),
+        {"types": list(_LINEAGE), "o": organisation_id},
+    ).mappings().all()
+    out: list[UUID] = []
+    for r in rows:
+        other = r["to_org_id"] if r["from_org_id"] == organisation_id else r["from_org_id"]
+        if other != organisation_id and other not in out:
+            out.append(other)
+    return out
+
+
+def _trophies_for_org(conn: Connection, workspace_id: UUID, organisation_id: UUID, *,
+                      include_retired: bool, is_predecessor: bool) -> list[dict[str, Any]]:
+    org_name = _org_name(conn, organisation_id)
     out: list[dict[str, Any]] = []
     for d in definitions.list_definitions(conn, workspace_id, organisation_id=organisation_id,
                                            include_retired=include_retired):
@@ -31,6 +61,8 @@ def organisation_cabinet(conn: Connection, workspace_id: UUID, organisation_id: 
             "id": d["id"],
             "code": d["code"],
             "organisation_id": d["organisation_id"],
+            "organisation_name": org_name,
+            "is_predecessor": is_predecessor,
             "award_kind": d["award_kind"],
             "statistical_classification": d["statistical_classification"],
             "status": d["status"],
@@ -47,8 +79,25 @@ def organisation_cabinet(conn: Connection, workspace_id: UUID, organisation_id: 
                 "recipients": [r.get("name") for r in latest.get("recipients", [])],
             },
         })
-    # Active awards first, then by current name.
-    out.sort(key=lambda a: (a["status"] == "retired", (a.get("current_name") or "").lower()))
+    return out
+
+
+def organisation_cabinet(conn: Connection, workspace_id: UUID, organisation_id: UUID,
+                         *, include_retired: bool = True,
+                         include_predecessors: bool = False) -> list[dict[str, Any]]:
+    """The organisation's own award cabinet. With ``include_predecessors`` it also appends the award
+    history of merged predecessor organisations (each trophy tagged with its awarding org), so a merged
+    club like Rhymney/Moyston can show Moyston's and Rhymney's pre-merger awards alongside its own —
+    without ever reassigning those awards to the merged club."""
+    out = _trophies_for_org(conn, workspace_id, organisation_id, include_retired=include_retired,
+                            is_predecessor=False)
+    if include_predecessors:
+        for pid in predecessor_org_ids(conn, organisation_id):
+            out.extend(_trophies_for_org(conn, workspace_id, pid, include_retired=include_retired,
+                                         is_predecessor=True))
+    # Own org first (active before retired), then predecessors; within a group, by current name.
+    out.sort(key=lambda a: (a["is_predecessor"], (a.get("organisation_name") or "").lower(),
+                            a["status"] == "retired", (a.get("current_name") or "").lower()))
     return out
 
 

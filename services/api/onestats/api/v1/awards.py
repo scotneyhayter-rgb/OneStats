@@ -167,10 +167,12 @@ def _recipients(items: list[Recipient]) -> list[dict[str, Any]]:
 
 @router.get("/cabinet")
 def organisation_cabinet(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep, ctx: ViewCtx,
-                         include_retired: bool = True) -> list[dict[str, Any]]:
+                         include_retired: bool = True,
+                         include_predecessors: bool = False) -> list[dict[str, Any]]:
     with workspace_transaction(_engine(settings), workspace_id) as conn:
         return cabinet.organisation_cabinet(conn, workspace_id, organisation_id,
-                                            include_retired=include_retired)
+                                            include_retired=include_retired,
+                                            include_predecessors=include_predecessors)
 
 
 @router.get("/definitions")

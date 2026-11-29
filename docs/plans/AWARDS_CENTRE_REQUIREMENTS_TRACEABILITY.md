@@ -20,6 +20,7 @@ additional derived tests. "Phase" refers to
 | M-§1.h | Default-graphic updates must not silently change historical assignments | 3 | ATx-no-silent-change (presentation snapshot) |
 | M-§1.i | Every org independently configures awards/names/dates/versions/graphics/periods/criteria/methods/reports/premiership styles/public prefs | 2–3,7–8,10 | ATx-org-config, AT-21 |
 | M-§1.j | No RMCC specifics hardcoded into reusable architecture | all | ATx-no-hardcode (code review + seed is on-demand) |
+| M-P1/P4/P9/P10 | Merged/amalgamated & predecessor orgs: awards stay bound to the awarding org; merged club's cabinet can include predecessor history; explicit continuation after merger | 2 (predecessor inclusion ✅), later (continuation link) | ATx-merger (`test_merged_club_shows_predecessor_awards_without_reassigning`) |
 | M-§2.a | Player Trophy Cabinet on Player Profile + Reports | 6 | AT-17, AT-18 |
 | M-§2.b | Person Trophy Cabinet (admins/volunteers/Life Members/non-playing) | 6 | AT-6 |
 | M-§2.c | Organisation Trophy Cabinet prominent on Records & Achievements | 2 | AT-1, ATx-cabinet-render |

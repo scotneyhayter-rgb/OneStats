@@ -66,13 +66,15 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const [addOpen, setAddOpen] = useState(false);
   const [addPreselect, setAddPreselect] = useState<string | undefined>();
   const [detailId, setDetailId] = useState<string | null>(null);
+  // Merged clubs: optionally include predecessor orgs' award history (e.g. Moyston & Rhymney).
+  const [includePredecessors, setIncludePredecessors] = useState(false);
 
   const load = useCallback(() => {
     if (!w) return;
-    api.awardsCabinet(w, organisationId)
+    api.awardsCabinet(w, organisationId, { includePredecessors })
       .then((t) => { setTrophies(t); setError(null); })
       .catch((e) => { setError(msg(e)); setTrophies([]); });
-  }, [w, organisationId]);
+  }, [w, organisationId, includePredecessors]);
 
   useEffect(load, [load]);
 
@@ -100,6 +102,12 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
           </div>
         </div>
 
+        <label className="flex items-center gap-2 text-xs text-muted">
+          <input type="checkbox" checked={includePredecessors}
+            onChange={(e) => setIncludePredecessors(e.target.checked)} />
+          Include predecessor clubs (merged / amalgamated)
+        </label>
+
         {error && <p className="text-sm text-danger">{error}</p>}
 
         {trophies === null ? (
@@ -117,6 +125,9 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
                   <span className="font-medium">{t.current_name ?? t.code}</span>
                   {t.status === "retired" && <Badge variant="muted">Retired</Badge>}
                 </div>
+                {t.is_predecessor && t.organisation_name && (
+                  <p className="mt-0.5 text-xs text-brand">Predecessor club: {t.organisation_name}</p>
+                )}
                 {t.renamed && (
                   <p className="mt-0.5 text-xs text-muted">
                     formerly {t.historical_names.filter((n) => n !== t.current_name).join(", ")}

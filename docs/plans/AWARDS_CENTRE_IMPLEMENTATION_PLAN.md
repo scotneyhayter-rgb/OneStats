@@ -290,5 +290,28 @@ defects):
   Verifier / Award Editor / Report Creator / Report User / Voting Admin / Authorised Voter / Read-only).
   Phase 2 adds nine *permission keys* that attach to the existing RBAC role model; mapping keys onto
   these named roles (and the voting ones) is done as voting/report features land.
+### Merged / amalgamated organisations (Part 1 "merged/predecessor", Part 4/10 "continuation after merger", Part 9 "predecessor orgs")
+
+Worked case: **Moyston CC** and **Rhymney CC** each ran their own awards to 1993/94; **Rhymney/Moyston
+CC** started its awards in 1994/95. These are **three distinct `organisation` identities** in one
+workspace, linked by the existing `organisation_relationship` lineage model (migration 0009;
+`merger`/`amalgamation`/`predecessor`/`successor` edges, time-bounded, reversible) — reused, not
+reinvented.
+
+- **Awards never move.** Each `award_definition`/`award_presentation` stays bound to the org that
+  actually awarded it, so a 1990 Moyston award is forever a Moyston award — never retrospectively
+  attributed to the merged club (upholds Part 4 "do not retrospectively rename/reassign").
+- **Delivered in Phase 2:** `cabinet.organisation_cabinet(..., include_predecessors=True)` (and the
+  `/awards/cabinet?include_predecessors=` param + a UI toggle "Include predecessor clubs") pulls the
+  award history of lineage-linked predecessor orgs into the merged club's Org Trophy Cabinet, each
+  trophy **tagged with its awarding org** (`organisation_name`, `is_predecessor`). The predecessor's own
+  cabinet is unchanged, and the merged club's default view excludes them (explicit opt-in, per Part 9).
+  `cabinet.predecessor_org_ids()` resolves lineage edges in either direction. Tested
+  (`test_merged_club_shows_predecessor_awards_without_reassigning`).
+- **Deferred (later phase):** an explicit **award continuation** link (`award_definition
+  .continues_award_definition_id` self-FK) so an admin can record that, e.g., the merged club's Batting
+  Average Award *continues* a predecessor's — an admin decision, never auto-combined by similar name
+  (Part 4/10). Also: multi-hop lineage traversal, and per-org grouping headers in the cabinet UI.
+
 - **Part 26 repo caution** confirmed: app repo `github.com/scotneyhayter-rgb/OneStats`; the RMCC public
   site repo `scotneyhayter-rgb/rmcc-stats` is separate and only touched in the publishing phase.
