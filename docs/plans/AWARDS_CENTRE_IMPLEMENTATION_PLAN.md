@@ -256,3 +256,39 @@ permission — gating is cosmetic on top of backend enforcement. A new typed API
 - Preserve FORCE RLS, workspace + organisation isolation, audit trails, and the existing statistics
   engine (never a competing one).
 - No RMCC-specific requirement is hardcoded into the reusable architecture (Master §1).
+
+---
+
+## 9. Reconciliation with the full 27-part master spec
+
+The complete 27-part spec ([AWARDS_CENTRE_MASTER_SPEC.md](../specifications/AWARDS_CENTRE_MASTER_SPEC.md))
+was supplied after Phase 2 was built. The Phase-2 architecture is consistent with it — the Part 2
+concept separation (identity / versions / physical trophy / graphics / periods / presentations /
+recipients / stories / commemorated / decision snapshots) maps directly onto the data model in §2. The
+phase sequence in §6 aligns with the spec's **Part 23** phases (my Phase 2 = Part 23 P2; graphics =
+P6; bulk historical entry = P2 guided entry; recognition linking relates to Part 15; player/person
+cabinets = P7; report builder = P3/P4; premiership = P10; heritage = P9; public publishing = P14;
+acceptance pass = P15/Part 24). Deliberate **Phase-2 simplifications to revisit** (recorded honestly, not
+defects):
+
+- **Org Cabinet display granularity (Part 9).** The spec's stated *default* is one graphical trophy per
+  distinct historical **version** (the RMCC example shows *both* "Batting Average Award" and "Terry Bond
+  Batting Average Trophy" as separate entries), with grouping by identity/version/physical/category as
+  alternatives. Phase 2 shows **one card per award identity** with former names listed — a sound
+  text-first MVP before graphics exist. The per-version graphical entries + grouping modes land with the
+  design library (Phase 3 / Part 23 P6–P8), which is also where "don't inflate counts from versions"
+  gets its visual test.
+- **`award_version` fields.** Part 4 lists more version fields than Phase 2 stores. To be added as their
+  phases land: `design_period_id`, `physical_trophy_id`, commemorated-person link, heritage-story link,
+  donor, `reason_for_change`, linked report **config version**, `verification_status`, `public_visible`.
+- **Award lifecycle wizard (Part 4).** Phase 2 "Rename" always creates a new version. The full wizard
+  (correction vs rename vs sponsor/dedication/qualification/physical-trophy/retirement/… with
+  in-place correction that does *not* spawn a version) is Phase 2-completion / config work.
+- **Official decision snapshots (Part 14)** — immutable versioned calculation snapshots — are Phase 7
+  (calculations), per the spec.
+- **Security roles (Part 22).** The spec lists ten roles (Super Admin / Org Admin / Researcher /
+  Verifier / Award Editor / Report Creator / Report User / Voting Admin / Authorised Voter / Read-only).
+  Phase 2 adds nine *permission keys* that attach to the existing RBAC role model; mapping keys onto
+  these named roles (and the voting ones) is done as voting/report features land.
+- **Part 26 repo caution** confirmed: app repo `github.com/scotneyhayter-rgb/OneStats`; the RMCC public
+  site repo `scotneyhayter-rgb/rmcc-stats` is separate and only touched in the publishing phase.
