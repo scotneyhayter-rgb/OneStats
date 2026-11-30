@@ -82,3 +82,71 @@ def organisation_premierships(conn: Connection, workspace_id: UUID,
         premierships.append(d)
     # The count is distinct premierships — NOT recognition items.
     return {"premiership_count": len(premierships), "premierships": premierships}
+
+
+def _style_asset(conn: Connection, workspace_id: UUID, organisation_id: UUID,
+                 competition_id: UUID | None, grade_id: UUID | None) -> dict[str, Any] | None:
+    r = conn.execute(
+        text("SELECT a.* FROM premiership_style ps JOIN trophy_graphic_asset a "
+             "ON a.id = ps.trophy_graphic_asset_id WHERE ps.workspace_id=:w AND ps.organisation_id=:o "
+             "AND ps.competition_id IS NOT DISTINCT FROM :c AND ps.grade_id IS NOT DISTINCT FROM :g"),
+        {"w": workspace_id, "o": organisation_id, "c": competition_id, "g": grade_id}).mappings().first()
+    return _s(dict(r)) if r else None
+
+
+def grouped_premierships(conn: Connection, workspace_id: UUID, organisation_id: UUID) -> dict[str, Any]:
+    """Premierships grouped by (competition, grade) — the unique premiership 'lines' for an organisation,
+    each with its won seasons and its chosen trophy style/image (Master §9: a premiership is unique to the
+    competition and grade it was played in)."""
+    flat = organisation_premierships(conn, workspace_id, organisation_id)["premierships"]
+    groups: dict[tuple[Any, Any], dict[str, Any]] = {}
+    order: list[tuple[Any, Any]] = []
+    for p in flat:
+        key = (p.get("competition_id"), p.get("grade_id"))
+        if key not in groups:
+            groups[key] = {"competition_id": p.get("competition_id"), "grade_id": p.get("grade_id"),
+                           "competition_name": p.get("competition_name"), "grade_name": p.get("grade_name"),
+                           "seasons": [], "count": 0}
+            order.append(key)
+        g = groups[key]
+        g["seasons"].append({"premiership_id": p["id"], "season_label": p.get("season_label"),
+                             "winning_teams": p.get("winning_teams", []), "shared": p.get("shared")})
+        g["count"] += 1
+    out = []
+    for key in order:
+        g = groups[key]
+        asset = _style_asset(conn, workspace_id, organisation_id,
+                             UUID(g["competition_id"]) if g["competition_id"] else None,
+                             UUID(g["grade_id"]) if g["grade_id"] else None)
+        g["style_asset"] = asset
+        g["has_image"] = bool(asset and asset.get("asset_kind") == "photograph" and asset.get("media_asset_id"))
+        out.append(g)
+    return {"groups": out, "premiership_count": len(flat)}
+
+
+def set_style(conn: Connection, workspace_id: UUID, actor: str, organisation_id: UUID, *,
+              competition_id: UUID | None, grade_id: UUID | None, trophy_graphic_asset_id: UUID) -> None:
+    """Set the trophy style/image for one (competition, grade) — all its premierships then show it."""
+    conn.execute(
+        text("DELETE FROM premiership_style WHERE workspace_id=:w AND organisation_id=:o "
+             "AND competition_id IS NOT DISTINCT FROM :c AND grade_id IS NOT DISTINCT FROM :g"),
+        {"w": workspace_id, "o": organisation_id, "c": competition_id, "g": grade_id})
+    conn.execute(
+        text("INSERT INTO premiership_style(workspace_id, organisation_id, competition_id, grade_id, "
+             "trophy_graphic_asset_id, created_by) VALUES (:w,:o,:c,:g,:a,:by)"),
+        {"w": workspace_id, "o": organisation_id, "c": competition_id, "g": grade_id,
+         "a": trophy_graphic_asset_id, "by": actor})
+    audit.write_audit(conn, workspace_id, actor, "awards.premiership_style_set", entity="organisation",
+                      entity_id=str(organisation_id),
+                      after={"competition_id": str(competition_id) if competition_id else None,
+                             "grade_id": str(grade_id) if grade_id else None})
+
+
+def clear_style(conn: Connection, workspace_id: UUID, actor: str, organisation_id: UUID, *,
+                competition_id: UUID | None, grade_id: UUID | None) -> None:
+    conn.execute(
+        text("DELETE FROM premiership_style WHERE workspace_id=:w AND organisation_id=:o "
+             "AND competition_id IS NOT DISTINCT FROM :c AND grade_id IS NOT DISTINCT FROM :g"),
+        {"w": workspace_id, "o": organisation_id, "c": competition_id, "g": grade_id})
+    audit.write_audit(conn, workspace_id, actor, "awards.premiership_style_cleared", entity="organisation",
+                      entity_id=str(organisation_id))

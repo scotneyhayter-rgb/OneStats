@@ -18,8 +18,8 @@ import { Select } from "../../components/ui/select";
 import { useAuth } from "../../lib/auth";
 import {
   api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy,
-  type LinkableRecognition, type PeriodDesign, type Person, type SavedReportLite,
-  type ServiceLeadershipRow,
+  type LinkableRecognition, type PeriodDesign, type Person, type PremiershipGroup,
+  type SavedReportLite, type ServiceLeadershipRow,
 } from "../../lib/api";
 import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
@@ -196,7 +196,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
             ))}
           </div>
         ))}
-        {view !== "trophy_room" && <PremiershipCabinetSection w={w} organisationId={organisationId} />}
+        {view !== "trophy_room" && <PremiershipCabinetSection w={w} organisationId={organisationId} canDesign={canDesign} />}
         <ServiceLeadershipSection w={w} organisationId={organisationId} />
       </CardContent>
 
@@ -1656,46 +1656,88 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
   );
 }
 
-function PremiershipCabinetSection({ w, organisationId }: { w: string; organisationId: string }) {
-  const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsPremiershipCabinet>> | null>(null);
-  useEffect(() => {
-    api.awardsPremiershipCabinet(w, organisationId).then(setData).catch(() => setData(null));
+function PremiershipCabinetSection({ w, organisationId, canDesign }:
+  { w: string; organisationId: string; canDesign: boolean }) {
+  const toast = useToast();
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsPremiershipGroups>> | null>(null);
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const load = useCallback(() => {
+    api.awardsPremiershipGroups(w, organisationId).then(setData).catch(() => setData(null));
   }, [w, organisationId]);
+  useEffect(load, [load]);
+
+  useEffect(() => {
+    (data?.groups ?? []).forEach((g) => {
+      if (g.has_image && g.style_asset && !urls[g.style_asset.id]) {
+        const aid = g.style_asset.id;
+        api.awardsDesignAssetImageUrl(w, aid).then((u) => { if (u) setUrls((p) => ({ ...p, [aid]: u })); }).catch(() => {});
+      }
+    });
+  }, [data, w, urls]);
+
   if (!data || data.premiership_count === 0) return null;
+
+  const keyOf = (g: PremiershipGroup) => `${g.competition_id ?? "-"}|${g.grade_id ?? "-"}`;
+  const scopeOf = (g: PremiershipGroup) => ({ competition_id: g.competition_id, grade_id: g.grade_id });
+  const upload = async (g: PremiershipGroup, file: File) => {
+    const k = keyOf(g); setBusy(k);
+    try { await api.awardsUploadPremiershipStyle(w, organisationId, scopeOf(g), file); toast.success("Premiership image set"); load(); }
+    catch (e) { toast.error(msg(e)); } finally { setBusy(null); }
+  };
+  const clear = async (g: PremiershipGroup) => {
+    const k = keyOf(g); setBusy(k);
+    try { await api.awardsClearPremiershipStyle(w, organisationId, scopeOf(g)); toast.success("Image removed"); load(); }
+    catch (e) { toast.error(msg(e)); } finally { setBusy(null); }
+  };
+
   return (
     <div className="border-t border-border pt-3">
       <h3 className="text-sm font-semibold">Premiership Cabinet</h3>
       <p className="text-xs text-muted">
-        {data.premiership_count} premiership{data.premiership_count === 1 ? "" : "s"} — multiple
-        recognition items (cup, pennant, medal…) never inflate the count.
+        {data.premiership_count} premiership{data.premiership_count === 1 ? "" : "s"}, grouped by competition &amp; grade.
       </p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        {data.premierships.map((p) => (
-          <div key={p.id} className="rounded-lg border border-border bg-surface p-3">
-            <div className="flex items-center gap-2">
-              {p.recognition_items[0]?.shape && (
-                <TrophyGraphic shape={p.recognition_items[0].shape} material={p.recognition_items[0].material ?? "gold"} size={32} />
-              )}
-              <div className="min-w-0">
-                <span className="text-sm font-medium">{p.season_label ?? "Season unknown"}</span>
-                <p className="text-xs text-muted">
-                  {[p.competition_name, p.grade_name].filter(Boolean).join(" · ") || "—"}
-                  {p.shared ? " · shared" : ""}
-                </p>
+        {data.groups.map((g) => {
+          const k = keyOf(g);
+          return (
+            <div key={k} className="rounded-lg border border-border bg-surface p-3">
+              <div className="flex items-start gap-3">
+                <div className="h-11 w-11 shrink-0 overflow-hidden rounded bg-muted/30">
+                  {g.has_image && g.style_asset && urls[g.style_asset.id]
+                    ? <img src={urls[g.style_asset.id]} alt="" className="h-full w-full object-cover" />
+                    : <div className="flex h-full w-full items-center justify-center">
+                        <TrophyGraphic shape="pennant" material="felt" size={40} /></div>}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium">
+                    {[g.competition_name, g.grade_name].filter(Boolean).join(" · ") || "Premierships"}
+                  </span>
+                  <p className="text-xs text-muted">{g.count} premiership{g.count === 1 ? "" : "s"}</p>
+                </div>
+                {canDesign && (
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <input ref={(el) => { fileRefs.current[k] = el; }} type="file" accept="image/*" className="hidden"
+                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(g, f); }} />
+                    <Button variant="ghost" disabled={busy === k} onClick={() => fileRefs.current[k]?.click()}>
+                      {g.has_image ? "Replace" : "Image"}
+                    </Button>
+                    {g.has_image && <Button variant="ghost" disabled={busy === k} onClick={() => clear(g)}>Remove</Button>}
+                  </div>
+                )}
               </div>
-            </div>
-            <p className="mt-1 text-xs">{p.winning_teams.join(" & ")}</p>
-            {p.recognition_items.length > 0 && (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {p.recognition_items.map((it) => (
-                  <Badge key={it.id} variant={it.is_primary ? "brand" : "muted"}>
-                    {it.label ?? it.item_type}
+              <div className="mt-2 flex flex-wrap gap-1">
+                {g.seasons.map((s) => (
+                  <Badge key={s.premiership_id} variant="muted">
+                    {s.season_label ?? "?"}{s.shared ? " (shared)" : ""}
                   </Badge>
                 ))}
               </div>
-            )}
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

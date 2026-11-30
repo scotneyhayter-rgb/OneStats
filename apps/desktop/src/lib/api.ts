@@ -1657,6 +1657,16 @@ export interface PeriodDesign {
   asset: { id: string; asset_kind: string; label: string | null } | null;
   has_image: boolean;
 }
+export interface PremiershipGroup {
+  competition_id: string | null;
+  grade_id: string | null;
+  competition_name: string | null;
+  grade_name: string | null;
+  count: number;
+  seasons: { premiership_id: string; season_label: string | null; winning_teams: string[]; shared: boolean }[];
+  style_asset: { id: string; asset_kind: string } | null;
+  has_image: boolean;
+}
 export interface ApplicableVersion {
   version: AwardVersion | null;
   certain: boolean;
@@ -2468,6 +2478,27 @@ export const api = {
               winning_teams: string[]; recognition_items: { id: string; item_type: string; label: string | null;
               is_primary: boolean; shape?: string | null; material?: string | null }[] }[] }>(
       `/api/v1/workspaces/${w}/awards/premiership-cabinet${qs({ organisation_id: organisationId })}`),
+  awardsPremiershipGroups: (w: string, organisationId: string) =>
+    request<{ premiership_count: number; groups: PremiershipGroup[] }>(
+      `/api/v1/workspaces/${w}/awards/premiership-groups${qs({ organisation_id: organisationId })}`),
+  awardsUploadPremiershipStyle: async (w: string, organisationId: string,
+    scope: { competition_id?: string | null; grade_id?: string | null }, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(
+      `${getApiBase()}/api/v1/workspaces/${w}/awards/premiership-style${qs({ organisation_id: organisationId, competition_id: scope.competition_id ?? undefined, grade_id: scope.grade_id ?? undefined })}`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; trophy_graphic_asset_id: string }>;
+  },
+  awardsClearPremiershipStyle: (w: string, organisationId: string,
+    scope: { competition_id?: string | null; grade_id?: string | null }) =>
+    request<{ ok: boolean }>(
+      `/api/v1/workspaces/${w}/awards/premiership-style${qs({ organisation_id: organisationId, competition_id: scope.competition_id ?? undefined, grade_id: scope.grade_id ?? undefined })}`,
+      { method: "DELETE" }),
   awardsPersonCabinet: (w: string, personId: string) =>
     request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
   awardsNamedFor: (w: string, personId: string) =>

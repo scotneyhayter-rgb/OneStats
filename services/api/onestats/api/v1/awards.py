@@ -598,6 +598,52 @@ def premiership_cabinet(workspace_id: UUID, organisation_id: UUID, settings: Set
         return premierships_cab.organisation_premierships(conn, workspace_id, organisation_id)
 
 
+@router.get("/premiership-groups")
+def premiership_groups(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                       ctx: ViewCtx) -> dict[str, Any]:
+    """Premierships grouped by competition + grade (the unique premiership lines), each with its won
+    seasons and chosen trophy image."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return premierships_cab.grouped_premierships(conn, workspace_id, organisation_id)
+
+
+@router.post("/premiership-style", status_code=status.HTTP_201_CREATED)
+async def upload_premiership_style(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                                   ctx: DesignCtx, file: UploadFile, competition_id: UUID | None = None,
+                                   grade_id: UUID | None = None) -> dict[str, Any]:
+    """Upload a trophy image for one (competition, grade) — all its premierships then show it."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty_file")
+    if not (file.content_type or "").lower().startswith("image/"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "not_an_image")
+    if len(raw) > settings.max_media_bytes:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file_too_large")
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        media = media_assets.create_internal_asset(
+            conn, settings, workspace_id, str(ctx.user["id"]), raw=raw,
+            content_type=file.content_type or "image/png",
+            original_filename=file.filename, kind="premiership_photo")
+        asset = designs.create_photo_asset(
+            conn, workspace_id, str(ctx.user["id"]), organisation_id=organisation_id,
+            award_category="premiership", media_asset_id=media["id"], label="Premiership")
+        premierships_cab.set_style(conn, workspace_id, str(ctx.user["id"]), organisation_id,
+                                   competition_id=competition_id, grade_id=grade_id,
+                                   trophy_graphic_asset_id=UUID(asset["id"]))
+    return {"ok": True, "trophy_graphic_asset_id": str(asset["id"])}
+
+
+@router.delete("/premiership-style")
+def clear_premiership_style(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                            ctx: DesignCtx, competition_id: UUID | None = None,
+                            grade_id: UUID | None = None) -> dict[str, Any]:
+    """Remove the trophy image for a (competition, grade) — reverts it to the placeholder."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        premierships_cab.clear_style(conn, workspace_id, str(ctx.user["id"]), organisation_id,
+                                     competition_id=competition_id, grade_id=grade_id)
+    return {"ok": True}
+
+
 @router.post("/premierships/{premiership_id}/recognition-items", status_code=status.HTTP_201_CREATED)
 def add_premiership_item(workspace_id: UUID, premiership_id: UUID, body: PremiershipItemBody,
                          settings: SettingsDep, ctx: DesignCtx) -> dict[str, Any]:
