@@ -129,8 +129,8 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
         {error && <p className="text-sm text-danger">{error}</p>}
 
         <div className="flex flex-wrap gap-1">
-          {[["cabinet", "Trophy Cabinet"], ["most_decorated", "Most Decorated"], ["season", "By Season"],
-            ["historical_timeline", "Timeline"]].map(([v, l]) => (
+          {[["cabinet", "Trophy Cabinet"], ["trophy_room", "Trophy Room"], ["most_decorated", "Most Decorated"],
+            ["season", "By Season"], ["historical_timeline", "Timeline"]].map(([v, l]) => (
             <button key={v} onClick={() => setView(v)}
               className={`rounded px-2 py-1 text-xs ${view === v ? "bg-brand text-brand-foreground" : "bg-muted/30 text-muted"}`}>
               {l}
@@ -138,9 +138,14 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
           ))}
         </div>
 
-        {view !== "cabinet" && (
+        {view !== "cabinet" && view !== "trophy_room" && (
           <OrgViewPanel w={w} organisationId={organisationId} mode={view}
             includePredecessors={includePredecessors} />
+        )}
+
+        {view === "trophy_room" && (
+          <TrophyRoomView w={w} organisationId={organisationId} organisationName={organisationName}
+            trophies={trophies} onOpen={(id) => setDetailId(id)} />
         )}
 
         {view === "cabinet" && (trophies === null ? (
@@ -190,7 +195,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
             ))}
           </div>
         ))}
-        <PremiershipCabinetSection w={w} organisationId={organisationId} />
+        {view !== "trophy_room" && <PremiershipCabinetSection w={w} organisationId={organisationId} />}
         <ServiceLeadershipSection w={w} organisationId={organisationId} />
       </CardContent>
 
@@ -1121,6 +1126,130 @@ function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
 
 // --------------------------------------------------------------------------- Premiership Cabinet
 
+// --------------------------------------------------------------------------- Trophy Room (showcase view)
+
+const ROOM = {
+  wood: "linear-gradient(180deg,#9a6435,#6d3f22 14%,#3c2112 86%,#271008)",
+  woodBar: "linear-gradient(180deg,#9a6435,#6d3f22 40%,#3c2112)",
+  velvet: "linear-gradient(180deg,rgba(14,32,62,.92),rgba(7,16,34,.97))",
+  plate: "linear-gradient(180deg,#f6e6a6,#e3c15c 50%,#a7831f)",
+};
+
+function RoomPlate({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{
+      margin: "16px auto 12px", width: "max-content", maxWidth: "92%", padding: "5px 22px", borderRadius: 5,
+      background: ROOM.plate, color: "#20160a", fontWeight: 600, letterSpacing: ".16em",
+      textTransform: "uppercase", fontSize: 13, textAlign: "center",
+      boxShadow: "0 2px 5px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.6)",
+    }}>{children}</div>
+  );
+}
+
+function RoomPennant({ season, grade, team }: { season: string | null; grade: string | null; team: string }) {
+  const initials = team.split(/\s+/).filter(Boolean).map((x) => x[0]).join("").slice(0, 4).toUpperCase() || "—";
+  return (
+    <svg width="78" height="138" viewBox="0 0 84 150" aria-hidden="true"
+      style={{ filter: "drop-shadow(0 8px 10px rgba(0,0,0,.45))", maxWidth: "100%", height: "auto" }}>
+      <path d="M8 6 H76 L42 126 Z" fill="#13284e" stroke="#e3c15c" strokeWidth="2" />
+      <path d="M14 13 H70 L42 114 Z" fill="none" stroke="#e3c15c" strokeWidth="1" opacity=".5" />
+      <text x="42" y="33" textAnchor="middle" fontFamily="Georgia,serif" fontSize="13" fontWeight="600" fill="#e3c15c">{initials}</text>
+      <text x="42" y="53" textAnchor="middle" fontFamily="sans-serif" fontSize="12" fill="#f4ead0">{season ?? ""}</text>
+      <text x="42" y="71" textAnchor="middle" fontFamily="sans-serif" fontSize="10" fill="#cdb98a">{grade ?? ""}</text>
+      <text x="42" y="90" textAnchor="middle" fontFamily="Georgia,serif" fontSize="8.5" letterSpacing="1.3" fill="#e3c15c">PREMIERS</text>
+    </svg>
+  );
+}
+
+function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen }:
+  { w: string; organisationId: string; organisationName?: string; trophies: CabinetTrophy[] | null;
+    onOpen: (id: string) => void }) {
+  const [prem, setPrem] = useState<Awaited<ReturnType<typeof api.awardsPremiershipCabinet>> | null>(null);
+  useEffect(() => {
+    api.awardsPremiershipCabinet(w, organisationId).then(setPrem).catch(() => setPrem(null));
+  }, [w, organisationId]);
+
+  const sections = useMemo(() => {
+    const list = trophies ?? [];
+    const own = list.filter((t) => !t.is_predecessor);
+    const predMap = new Map<string, CabinetTrophy[]>();
+    for (const t of list.filter((t) => t.is_predecessor)) {
+      const k = t.organisation_name ?? "Predecessor club";
+      if (!predMap.has(k)) predMap.set(k, []);
+      predMap.get(k)!.push(t);
+    }
+    const out: { title: string; items: CabinetTrophy[] }[] = [];
+    if (own.length) out.push({ title: organisationName ? `${organisationName} awards` : "Club awards", items: own });
+    for (const [k, items] of predMap) out.push({ title: k, items });
+    return out;
+  }, [trophies, organisationName]);
+
+  if (trophies === null) return <p className="text-sm text-muted">Loading…</p>;
+  if (trophies.length === 0) return <p className="text-sm text-muted">No awards to display yet.</p>;
+
+  return (
+    <div style={{
+      borderRadius: 16, padding: 14, background: ROOM.wood,
+      boxShadow: "0 24px 60px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.14), inset 0 -3px 8px rgba(0,0,0,.5)",
+    }}>
+      <div style={{
+        borderRadius: 9, padding: "4px 12px 18px", background: ROOM.velvet,
+        boxShadow: "inset 0 0 0 2px rgba(201,166,74,.35), inset 0 10px 40px rgba(0,0,0,.55)",
+      }}>
+        {sections.map((sec) => (
+          <div key={sec.title}>
+            <RoomPlate>{sec.title}</RoomPlate>
+            <div style={{
+              display: "grid", gap: 14, justifyItems: "center", padding: "6px 4px 0",
+              gridTemplateColumns: "repeat(auto-fit,minmax(118px,1fr))",
+            }}>
+              {sec.items.map((t) => (
+                <button key={t.id} onClick={() => onOpen(t.id)} title={t.current_name ?? t.code}
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%",
+                    maxWidth: 168, background: "none", border: "none", cursor: "pointer", padding: 0 }}>
+                  <TrophyThumb w={w} t={t} size={60} />
+                  <div style={{
+                    marginTop: -4, width: "100%", padding: "7px 8px", borderRadius: 4, textAlign: "center",
+                    background: ROOM.plate, boxShadow: "0 3px 6px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.55)",
+                  }}>
+                    <span style={{ display: "block", color: "#1c1206", fontWeight: 600, fontSize: 12, lineHeight: 1.15 }}>
+                      {t.current_name ?? t.code}</span>
+                    <span style={{ display: "block", marginTop: 2, fontSize: 10, letterSpacing: ".08em",
+                      textTransform: "uppercase", color: "#5a4414" }}>
+                      {t.presentation_count} winner{t.presentation_count === 1 ? "" : "s"}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div style={{ height: 14, margin: "4px 8px 0", borderRadius: 3, background: ROOM.woodBar,
+              boxShadow: "0 10px 16px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.18)" }} />
+          </div>
+        ))}
+
+        {prem && prem.premiership_count > 0 && (
+          <div>
+            <RoomPlate>Premiership Pennants</RoomPlate>
+            <div style={{
+              display: "grid", gap: 12, justifyItems: "center", padding: "6px 4px 0",
+              gridTemplateColumns: "repeat(auto-fit,minmax(72px,1fr))",
+            }}>
+              {prem.premierships.map((p) => (
+                <RoomPennant key={p.id} season={p.season_label} grade={p.grade_name}
+                  team={p.winning_teams[0] ?? organisationName ?? ""} />
+              ))}
+            </div>
+            <div style={{ height: 14, margin: "4px 8px 0", borderRadius: 3, background: ROOM.woodBar,
+              boxShadow: "0 10px 16px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.18)" }} />
+          </div>
+        )}
+      </div>
+      <p className="mt-2 text-center text-xs text-muted">
+        Tap any trophy for its honour board. Trophies show their uploaded photo where one exists, otherwise a placeholder.
+      </p>
+    </div>
+  );
+}
+
 function PremiershipCabinetSection({ w, organisationId }: { w: string; organisationId: string }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsPremiershipCabinet>> | null>(null);
   useEffect(() => {
@@ -1168,22 +1297,84 @@ function PremiershipCabinetSection({ w, organisationId }: { w: string; organisat
 
 // --------------------------------------------------------------------------- Service & Leadership
 
+const ROLE_ORDER: Record<string, number> = {
+  President: 1, "Vice President": 2, Secretary: 3, Treasurer: 4,
+  Captain: 5, "Vice Captain": 6, "Club Captain": 7, Coach: 8, Manager: 9,
+};
+const _startYear = (s: string | null | undefined): number => {
+  const m = s ? s.match(/\d{4}/) : null;
+  return m ? Number(m[0]) : 0;
+};
+
+/** Collapse a set of season labels into tidy ranges: consecutive seasons merge (2010-11 – 2016-17). */
+function collapseSeasons(labels: (string | null)[]): string {
+  const seen = new Set<string>();
+  const items = labels
+    .filter((s): s is string => !!s && !seen.has(s) && !!seen.add(s))
+    .map((label) => ({ label, y: _startYear(label) }))
+    .filter((x) => x.y > 0)
+    .sort((a, b) => a.y - b.y);
+  if (items.length === 0) return "";
+  const ranges: string[] = [];
+  let runStart = items[0];
+  let prev = items[0];
+  const flush = () => ranges.push(runStart.label === prev.label ? runStart.label : `${runStart.label} – ${prev.label}`);
+  for (let i = 1; i < items.length; i++) {
+    if (items[i].y === prev.y + 1) { prev = items[i]; continue; }
+    flush();
+    runStart = items[i];
+    prev = items[i];
+  }
+  flush();
+  return ranges.join(", ");
+}
+
 function ServiceLeadershipSection({ w, organisationId }: { w: string; organisationId: string }) {
   const [rows, setRows] = useState<ServiceLeadershipRow[]>([]);
   useEffect(() => {
     api.awardsServiceLeadership(w, { organisation_id: organisationId }).then(setRows).catch(() => setRows([]));
   }, [w, organisationId]);
+
+  const byRole = useMemo(() => {
+    const roles = new Map<string, Map<string, (string | null)[]>>();
+    for (const r of rows) {
+      if (!roles.has(r.role)) roles.set(r.role, new Map());
+      const people = roles.get(r.role)!;
+      if (!people.has(r.person)) people.set(r.person, []);
+      people.get(r.person)!.push(r.season_label);
+    }
+    return [...roles.entries()]
+      .sort((a, b) => (ROLE_ORDER[a[0]] ?? 50) - (ROLE_ORDER[b[0]] ?? 50) || a[0].localeCompare(b[0]))
+      .map(([role, people]) => ({
+        role,
+        holders: [...people.entries()]
+          .map(([person, seasons]) => ({
+            person,
+            seasons: collapseSeasons(seasons),
+            latest: Math.max(...seasons.map(_startYear)),
+          }))
+          .sort((a, b) => b.latest - a.latest || a.person.localeCompare(b.person)),
+      }));
+  }, [rows]);
+
   if (rows.length === 0) return null;
   return (
     <div className="border-t border-border pt-3">
-      <h3 className="text-sm font-semibold">Service &amp; Leadership Recognition</h3>
+      <h3 className="text-sm font-semibold">Office Bearers &amp; Service</h3>
       <p className="text-xs text-muted">Appointed roles — recognised separately; never counted as award wins.</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {rows.map((r) => (
-          <span key={r.id} className="rounded border border-border px-2 py-1 text-xs">
-            <span className="font-medium">{r.role}</span> — {r.person}
-            {r.season_label ? ` (${r.season_label})` : ""}
-          </span>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {byRole.map(({ role, holders }) => (
+          <div key={role} className="rounded-lg border border-border p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-brand">{role}</p>
+            <ul className="mt-1.5 space-y-1">
+              {holders.map((h) => (
+                <li key={h.person} className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
+                  <span className="font-medium">{h.person}</span>
+                  {h.seasons && <span className="text-xs tabular-nums text-muted">{h.seasons}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
       </div>
     </div>
