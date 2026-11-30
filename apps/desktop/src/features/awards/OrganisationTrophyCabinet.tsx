@@ -25,6 +25,7 @@ import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
 import { useWorkspace } from "../../lib/workspace-context";
 import { TrophyGraphic, WinTrophy } from "./TrophyGraphic";
+import { HeroTrophy, RoomPlate, ShelfBoard, ShelfRow, ShelfTrophy, TrophyCase } from "./TrophyShelf";
 
 const KINDS = [
   ["non_statistical", "Non-statistical"], ["statistical", "Statistical"],
@@ -1730,43 +1731,8 @@ function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
 // --------------------------------------------------------------------------- Premiership Cabinet
 
 // --------------------------------------------------------------------------- Trophy Room (showcase view)
-
-const ROOM = {
-  // wood grain layered over the base timber gradient
-  wood: "repeating-linear-gradient(91deg,rgba(0,0,0,.05) 0 2px,rgba(255,255,255,.015) 2px 5px)," +
-    "linear-gradient(180deg,#9a6435,#6d3f22 14%,#3c2112 86%,#271008)",
-  // navy velvet with a warm spotlight pooling from the top of the case
-  velvet: "radial-gradient(130% 60% at 50% 0%,rgba(78,120,180,.22),transparent 60%)," +
-    "linear-gradient(180deg,rgba(14,32,62,.95),rgba(7,16,34,.98))",
-  plate: "linear-gradient(180deg,#f6e6a6,#e3c15c 50%,#a7831f)",
-  // a shelf board with a lit top and a dark front face
-  board: "linear-gradient(180deg,#b07a46 0%,#7c4a28 42%,#4a2a16 43%,#2c160b 100%)",
-  // two angled glass reflections for the display-case front
-  glass: "linear-gradient(118deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,0) 17%)," +
-    "linear-gradient(118deg,rgba(255,255,255,0) 53%,rgba(255,255,255,.06) 60%,rgba(255,255,255,0) 66%)",
-};
-
-/** A wooden display shelf with a 3-D front lip (lit top edge, dark underside) and a thin brass strip. */
-function ShelfBoard() {
-  return (
-    <div style={{ position: "relative", height: 16, margin: "2px 8px 0", borderRadius: 3, background: ROOM.board,
-      boxShadow: "0 12px 18px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,220,170,.4)" }}>
-      <div style={{ position: "absolute", left: 0, right: 0, top: "42%", height: 1.5,
-        background: "linear-gradient(90deg,transparent,rgba(217,185,104,.8),transparent)" }} />
-    </div>
-  );
-}
-
-function RoomPlate({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{
-      margin: "16px auto 12px", width: "max-content", maxWidth: "92%", padding: "5px 22px", borderRadius: 5,
-      background: ROOM.plate, color: "#20160a", fontWeight: 600, letterSpacing: ".16em",
-      textTransform: "uppercase", fontSize: 13, textAlign: "center",
-      boxShadow: "0 2px 5px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.6)",
-    }}>{children}</div>
-  );
-}
+// The wood/velvet/glass case, shelves, nameplates and hero trophy live in the shared ./TrophyShelf kit
+// so the Organisation and Player cabinets read identically.
 
 /** The club's crest (its organisation logo) above a Trophy Room shelf. Renders nothing if the club has
  *  no logo set — the crest is the organisation logo, distinct from the default trophy image. */
@@ -1822,96 +1788,80 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
     api.awardsPremiershipCabinet(w, organisationId).then(setPrem).catch(() => setPrem(null));
   }, [w, organisationId]);
 
-  const sections = useMemo(() => {
+  const { hero, shelves } = useMemo(() => {
     const list = trophies ?? [];
     const own = list.filter((t) => !t.is_predecessor);
+    const ownAwards = own.filter((t) => t.award_kind !== "service");       // trophies & statistical
+    const ownMembership = own.filter((t) => t.award_kind === "service");   // Life / Honorary Member
+    // The headline trophy: the own-club award with the most recipients, featured at the top.
+    const heroPick = ownAwards.length
+      ? [...ownAwards].sort((a, b) => (b.presentation_count - a.presentation_count)
+        || (a.current_name ?? "").localeCompare(b.current_name ?? ""))[0]
+      : undefined;
     const predMap = new Map<string, CabinetTrophy[]>();
     for (const t of list.filter((t) => t.is_predecessor)) {
       const k = t.organisation_name ?? "Predecessor club";
       if (!predMap.has(k)) predMap.set(k, []);
       predMap.get(k)!.push(t);
     }
-    const out: { title: string; orgId: string; items: CabinetTrophy[] }[] = [];
-    if (own.length) out.push({ title: organisationName ? `${organisationName} awards` : "Club awards",
-      orgId: organisationId, items: own });
-    for (const [, items] of predMap) out.push({ title: items[0]?.organisation_name ?? "Predecessor club",
-      orgId: items[0]?.organisation_id ?? "", items });
-    return out;
-  }, [trophies, organisationName, organisationId]);
+    const out: { key: string; title: string; orgId?: string; items: CabinetTrophy[] }[] = [];
+    const clubAwards = ownAwards.filter((t) => t.id !== heroPick?.id);
+    if (clubAwards.length) out.push({ key: "club", title: "Club Awards", orgId: organisationId, items: clubAwards });
+    for (const [, items] of predMap) out.push({ key: items[0]?.organisation_id ?? items[0]?.id ?? "pred",
+      title: items[0]?.organisation_name ?? "Predecessor club", orgId: items[0]?.organisation_id, items });
+    if (ownMembership.length) out.push({ key: "membership", title: "Club Membership", items: ownMembership });
+    return { hero: heroPick, shelves: out };
+  }, [trophies, organisationId]);
 
   if (trophies === null) return <p className="text-sm text-muted">Loading…</p>;
   if (trophies.length === 0) return <p className="text-sm text-muted">No awards to display yet.</p>;
 
   return (
-    <div style={{
-      borderRadius: 16, padding: 14, background: ROOM.wood,
-      boxShadow: "0 24px 60px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.14), inset 0 -3px 8px rgba(0,0,0,.5)",
-    }}>
-      <div style={{
-        position: "relative", overflow: "hidden",
-        borderRadius: 9, padding: "4px 12px 18px", background: ROOM.velvet,
-        boxShadow: "inset 0 0 0 2px rgba(201,166,74,.35), inset 0 10px 40px rgba(0,0,0,.55)",
-      }}>
-        {/* glass display-case front: two angled reflections, never intercepting clicks */}
-        <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 3, pointerEvents: "none",
-          background: ROOM.glass, mixBlendMode: "screen" }} />
-        {sections.map((sec) => (
-          <div key={sec.title}>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-              {sec.orgId && <RoomCrest w={w} orgId={sec.orgId} />}
-              <RoomPlate>{sec.title}</RoomPlate>
-            </div>
-            <div style={{
-              display: "grid", gap: 14, justifyItems: "center", padding: "6px 4px 0",
-              gridTemplateColumns: "repeat(auto-fit,minmax(118px,1fr))",
-            }}>
-              {sec.items.map((t) => (
-                <button key={t.id} onClick={() => onOpen(t.id)} title={t.current_name ?? t.code}
-                  style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%",
-                    maxWidth: 168, background: "none", border: "none", cursor: "pointer", padding: 0 }}>
-                  <div style={{ position: "relative", display: "flex", justifyContent: "center", width: "100%" }}>
-                    {/* warm spotlight pooling behind the trophy */}
-                    <div aria-hidden style={{ position: "absolute", width: 92, height: 92, top: 2, borderRadius: "50%",
-                      background: "radial-gradient(circle, rgba(255,241,205,.22), transparent 68%)", pointerEvents: "none" }} />
-                    <TrophyThumb w={w} t={t} size={60} reflect />
-                  </div>
-                  <div style={{
-                    marginTop: -2, width: "100%", padding: "7px 8px", borderRadius: 4, textAlign: "center",
-                    background: ROOM.plate, boxShadow: "0 3px 6px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.55)",
-                  }}>
-                    <span style={{ display: "block", color: "#1c1206", fontWeight: 600, fontSize: 12, lineHeight: 1.15 }}>
-                      {t.current_name ?? t.code}</span>
-                    <span style={{ display: "block", marginTop: 2, fontSize: 10, letterSpacing: ".08em",
-                      textTransform: "uppercase", color: "#5a4414" }}>
-                      {t.presentation_count} winner{t.presentation_count === 1 ? "" : "s"}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-            <ShelfBoard />
+    <TrophyCase title="The Trophy Cabinet"
+      caption="Tap any trophy for its honour board. Trophies show their uploaded photo where one exists, otherwise a placeholder.">
+      {hero && (
+        <>
+          <HeroTrophy thumb={<TrophyThumb w={w} t={hero} size={140} />}
+            name={hero.current_name ?? hero.code}
+            sub={`${hero.presentation_count} recipient${hero.presentation_count === 1 ? "" : "s"}`}
+            onClick={() => onOpen(hero.id)} />
+          <ShelfBoard />
+        </>
+      )}
+      {shelves.map((sh) => (
+        <div key={sh.key}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+            {sh.orgId && <RoomCrest w={w} orgId={sh.orgId} />}
+            <RoomPlate>{sh.title}</RoomPlate>
           </div>
-        ))}
+          <ShelfRow>
+            {sh.items.map((t) => (
+              <ShelfTrophy key={t.id} thumb={<TrophyThumb w={w} t={t} size={60} />}
+                name={t.current_name ?? t.code}
+                sub={`${t.presentation_count} winner${t.presentation_count === 1 ? "" : "s"}`}
+                onClick={() => onOpen(t.id)} />
+            ))}
+          </ShelfRow>
+          <ShelfBoard />
+        </div>
+      ))}
 
-        {prem && prem.premiership_count > 0 && (
-          <div>
-            <RoomPlate>Premiership Pennants</RoomPlate>
-            <div style={{
-              display: "grid", gap: 12, justifyItems: "center", padding: "6px 4px 0",
-              gridTemplateColumns: "repeat(auto-fit,minmax(72px,1fr))",
-            }}>
-              {prem.premierships.map((p) => (
-                <RoomPennant key={p.id} season={p.season_label} grade={p.grade_name}
-                  team={p.winning_teams[0] ?? organisationName ?? ""} />
-              ))}
-            </div>
-            <ShelfBoard />
+      {prem && prem.premiership_count > 0 && (
+        <div>
+          <RoomPlate>Premiership Pennants</RoomPlate>
+          <div style={{
+            display: "grid", gap: 12, justifyItems: "center", padding: "6px 4px 0",
+            gridTemplateColumns: "repeat(auto-fit,minmax(72px,1fr))",
+          }}>
+            {prem.premierships.map((p) => (
+              <RoomPennant key={p.id} season={p.season_label} grade={p.grade_name}
+                team={p.winning_teams[0] ?? organisationName ?? ""} />
+            ))}
           </div>
-        )}
-      </div>
-      <p className="mt-2 text-center text-xs text-muted">
-        Tap any trophy for its honour board. Trophies show their uploaded photo where one exists, otherwise a placeholder.
-      </p>
-    </div>
+          <ShelfBoard />
+        </div>
+      )}
+    </TrophyCase>
   );
 }
 

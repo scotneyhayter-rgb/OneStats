@@ -70,7 +70,8 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
           <Badge key={k} variant="muted">{KIND_LABEL[k] ?? k}: {n}</Badge>
         ))}
       </div>
-      <TrophyCase caption="Every award presented to this player. Hover a trophy for its award and year.">
+      <TrophyCase title="Trophy Cabinet"
+        caption="Every award presented to this player. Hover a trophy for its award and year.">
         {shelves.map(([org, wins]) => (
           <div key={org}>
             <RoomPlate>{org}</RoomPlate>
