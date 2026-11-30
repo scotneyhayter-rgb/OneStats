@@ -5,11 +5,12 @@
  * Master §5/§8), so a winner recorded from Records & Achievements appears here automatically. Each entry
  * shows the historically correct award name for its year; nothing is inferred.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "../../components/ui/badge";
-import { api, ApiError, type PersonCabinet } from "../../lib/api";
+import { api, ApiError, type PersonCabinet, type PersonCabinetEntry } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace-context";
 import { WinTrophy } from "./TrophyGraphic";
+import { RoomPlate, ShelfBoard, ShelfRow, ShelfTrophy, TrophyCase } from "./TrophyShelf";
 
 const KIND_LABEL: Record<string, string> = {
   statistical: "Statistical", non_statistical: "Award", hybrid: "Hybrid", service: "Service",
@@ -30,10 +31,23 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
     api.awardsNamedFor(w, personId).then(setNamed).catch(() => setNamed([]));
   }, [w, personId]);
 
+  // Group wins by the club that presented them (own + predecessor/merged clubs), each its own shelf —
+  // mirroring the Organisation Trophy Room so a player's cabinet reads the same way.
+  const shelves = useMemo(() => {
+    const map = new Map<string, PersonCabinetEntry[]>();
+    for (const p of cab?.presentations ?? []) {
+      const key = p.organisation_name ?? "Awards";
+      const arr = map.get(key) ?? [];
+      arr.push(p);
+      map.set(key, arr);
+    }
+    return [...map.entries()];
+  }, [cab]);
+
   const namedSection = named.length > 0 && (
     <div className="rounded-lg border border-border bg-surface p-3">
       <p className="text-sm font-medium">Awards named in their honour</p>
-      <p className="text-xs text-muted">Commemorative — not counted as wins.</p>
+      <p className="text-xs text-muted-foreground">Commemorative — not counted as wins.</p>
       <ul className="mt-1 text-sm">
         {named.map((n) => <li key={n.award_definition_id}>{n.current_name}</li>)}
       </ul>
@@ -41,8 +55,11 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
   );
 
   if (error) return <p className="text-sm text-danger">{error}</p>;
-  if (!cab) return <p className="text-sm text-muted">Loading trophy cabinet…</p>;
-  if (cab.total === 0) return <>{namedSection || <p className="text-sm text-muted">No awards recorded yet.</p>}</>;
+  if (!cab) return <p className="text-sm text-muted-foreground">Loading trophy cabinet…</p>;
+  if (cab.total === 0) return <>{namedSection || <p className="text-sm text-muted-foreground">No awards recorded yet.</p>}</>;
+
+  const winSub = (p: PersonCabinetEntry) =>
+    p.presentation_year ? String(p.presentation_year) : (p.season_label ?? undefined);
 
   return (
     <div className="space-y-3">
@@ -53,29 +70,22 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
           <Badge key={k} variant="muted">{KIND_LABEL[k] ?? k}: {n}</Badge>
         ))}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {cab.presentations.map((p) => (
-          <div key={p.presentation_id} className="flex gap-3 rounded-lg border border-border bg-surface p-3">
-            <WinTrophy w={w ?? ""} trophy={p.trophy} size={44} />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-start justify-between gap-2">
-                <span className="font-medium">{p.award_name ?? p.current_name}</span>
-                <Badge variant={p.verification_status === "verified" ? "success" : "muted"}>
-                  {p.verification_status}
-                </Badge>
-              </div>
-              <p className="mt-0.5 text-xs text-muted">
-                {p.organisation_name}
-                {p.presentation_year ? ` · ${p.presentation_year}` : p.season_label ? ` · ${p.season_label}` : ""}
-              </p>
-              {p.role === "joint_recipient" && p.joint_with.length > 0 && (
-                <p className="mt-1 text-xs text-muted">Joint with {p.joint_with.filter(Boolean).join(", ")}</p>
-              )}
-              {p.citation && <p className="mt-1 text-xs">{p.citation}</p>}
-            </div>
+      <TrophyCase caption="Every award presented to this player. Hover a trophy for its award and year.">
+        {shelves.map(([org, wins]) => (
+          <div key={org}>
+            <RoomPlate>{org}</RoomPlate>
+            <ShelfRow>
+              {wins.map((p) => (
+                <ShelfTrophy key={p.presentation_id}
+                  thumb={<WinTrophy w={w ?? ""} trophy={p.trophy} size={60} />}
+                  name={p.award_name ?? p.current_name ?? "Award"}
+                  sub={winSub(p)} />
+              ))}
+            </ShelfRow>
+            <ShelfBoard />
           </div>
         ))}
-      </div>
+      </TrophyCase>
     </div>
   );
 }

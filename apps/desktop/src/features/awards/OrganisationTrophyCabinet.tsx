@@ -77,7 +77,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const [detailId, setDetailId] = useState<string | null>(null);
   // Merged clubs: optionally include predecessor orgs' award history (e.g. Moyston & Rhymney).
   const [includePredecessors, setIncludePredecessors] = useState(false);
-  const [view, setView] = useState("cabinet");
+  const [view, setView] = useState("trophy_room");
 
   const load = useCallback(() => {
     if (!w) return;

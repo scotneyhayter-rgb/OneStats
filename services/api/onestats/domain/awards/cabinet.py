@@ -34,13 +34,19 @@ def _trophy(conn: Connection, workspace_id: UUID, d: dict[str, Any],
                                presentation=presentation)
     a = r.get("asset") or {}
     if a.get("asset_kind") == "photograph" and a.get("media_asset_id"):
-        return {"has_image": True, "asset_id": a.get("id"), "shape": None, "material": None,
-                "outstanding": False}
+        return {"has_image": True, "asset_id": a.get("id"), "photo_definition_id": None,
+                "shape": None, "material": None, "outstanding": False}
+    # Fall back to the award's own uploaded photograph (the "Add photo" image on the award) so a win
+    # shows the real trophy on the player's cabinet / honour board, not just a placeholder, exactly as the
+    # organisation cabinet already does. Served by definition id via the trophy-photo endpoint.
+    if d.get("photo_media_asset_id"):
+        return {"has_image": True, "asset_id": None, "photo_definition_id": d["id"],
+                "shape": None, "material": None, "outstanding": False}
     svg = r.get("svg_key") or "cup:gold"
     shape = a.get("shape") or svg.split(":")[0]
     material = a.get("material") or (svg.split(":")[1] if ":" in svg else "gold")
-    return {"has_image": False, "asset_id": None, "shape": shape, "material": material,
-            "outstanding": bool(a.get("is_artwork_outstanding", True))}
+    return {"has_image": False, "asset_id": None, "photo_definition_id": None, "shape": shape,
+            "material": material, "outstanding": bool(a.get("is_artwork_outstanding", True))}
 
 
 def _org_name(conn: Connection, org_id: UUID) -> str | None:

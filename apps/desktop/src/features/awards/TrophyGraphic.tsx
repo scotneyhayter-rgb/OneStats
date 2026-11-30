@@ -144,20 +144,21 @@ export function WinTrophy({ w, trophy, size = 40 }:
   { w: string; trophy?: TrophyBadge | null; size?: number }) {
   const [url, setUrl] = useState<string | null>(null);
   const assetId = trophy?.has_image ? trophy.asset_id : null;
+  // Fallback: the award's own uploaded photo, fetched by definition id.
+  const photoDefId = trophy?.has_image && !assetId ? (trophy.photo_definition_id ?? null) : null;
   useEffect(() => {
     let active = true;
     let created: string | null = null;
-    if (assetId) {
-      api.awardsDesignAssetImageUrl(w, assetId).then((u) => {
-        if (!active) { if (u) URL.revokeObjectURL(u); return; }
-        created = u; setUrl(u);
-      }).catch(() => {});
-    } else {
-      setUrl(null);
-    }
+    const apply = (u: string | null) => {
+      if (!active) { if (u) URL.revokeObjectURL(u); return; }
+      created = u; setUrl(u);
+    };
+    if (assetId) api.awardsDesignAssetImageUrl(w, assetId).then(apply).catch(() => {});
+    else if (photoDefId) api.awardsTrophyPhotoUrl(w, photoDefId).then(apply).catch(() => {});
+    else setUrl(null);
     return () => { active = false; if (created) URL.revokeObjectURL(created); };
-  }, [w, assetId]);
-  if (assetId && url) {
+  }, [w, assetId, photoDefId]);
+  if ((assetId || photoDefId) && url) {
     return <img src={url} alt="" className="shrink-0 rounded object-cover"
       style={{ width: size, height: size }} />;
   }
