@@ -222,7 +222,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
       {detailId && (
         <TrophyDetailModal w={w} definitionId={detailId} canRecord={canRecord} canApprove={canApprove}
           canEdit={can(user, current, "award.edit")}
-          canHeritage={can(user, current, "heritage.manage")}
+          canHeritage={can(user, current, "heritage.manage")} canDesign={canDesign}
           onAddWinner={(id) => { setDetailId(null); setAddPreselect(id); setAddOpen(true); }}
           onClose={() => { setDetailId(null); load(); }} />
       )}
@@ -819,9 +819,9 @@ function RenameModal({ w, def, onClose, onDone }:
 
 // --------------------------------------------------------------------------- Trophy detail (honour board)
 
-function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, canHeritage, onAddWinner, onClose }:
+function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, canHeritage, canDesign, onAddWinner, onClose }:
   { w: string; definitionId: string; canRecord: boolean; canApprove: boolean; canEdit: boolean;
-    canHeritage: boolean; onAddWinner: (id: string) => void; onClose: () => void }) {
+    canHeritage: boolean; canDesign: boolean; onAddWinner: (id: string) => void; onClose: () => void }) {
   const toast = useToast();
   const [def, setDef] = useState<Awaited<ReturnType<typeof api.awardsDefinition>> | null>(null);
   const [season, setSeason] = useState("");
@@ -830,6 +830,9 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
   const [calcBusy, setCalcBusy] = useState(false);
   const [editing, setEditing] = useState<AwardPresentation | null>(null);
   const [removing, setRemoving] = useState<AwardPresentation | null>(null);
+  const [editingAward, setEditingAward] = useState(false);
+  const [reports, setReports] = useState<SavedReportLite[]>([]);
+  useEffect(() => { api.listSavedReports(w).then(setReports).catch(() => setReports([])); }, [w]);
 
   const reload = useCallback(() => {
     api.awardsDefinition(w, definitionId).then(setDef).catch((e) => toast.error(msg(e)));
@@ -863,6 +866,11 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
     <Modal open title={def?.current_name ?? "Trophy"} onClose={onClose}>
       {!def ? <p className="text-sm text-muted-foreground">Loading…</p> : (
         <div className="space-y-4">
+          {canEdit && (
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={() => setEditingAward(true)}>Edit criteria &amp; setup</Button>
+            </div>
+          )}
           {def.versions.length > 1 && (
             <div>
               <p className="text-sm font-medium">Historical names</p>
@@ -973,6 +981,11 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
             <EditWinnerModal w={w} presentation={editing} versions={def.versions}
               onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />
           )}
+          {editingAward && (
+            <EditAwardModal w={w} def={def} reports={reports} canDesign={canDesign}
+              onClose={() => setEditingAward(false)}
+              onDone={() => { setEditingAward(false); reload(); }} />
+          )}
         </div>
       )}
     </Modal>
@@ -1022,6 +1035,19 @@ function AllSeasonsPanel({ w, definitionId, canApprove, onConfirmed }:
 
   const selectable = (data?.seasons ?? []).filter((s) => !s.already_recorded && s.top?.person_id);
 
+  // Seasons that need a human's attention rather than a clean one-click confirm.
+  type SeasonRow = NonNullable<typeof data>["seasons"][number];
+  const flagOf = (s: SeasonRow): string | null => {
+    if (s.already_recorded) {
+      return s.top?.name && s.recorded_winners.length && !s.recorded_winners.includes(s.top.name)
+        ? "Recorded winner differs from the data — review" : null;
+    }
+    if (!s.top || !s.top.person_id) return "No candidate — enter manually";
+    if (s.top.qualified === false) return "Top candidate unqualified — review";
+    return null;
+  };
+  const flaggedCount = (data?.seasons ?? []).filter((s) => flagOf(s)).length;
+
   return (
     <div className="rounded-lg border border-border p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -1041,6 +1067,10 @@ function AllSeasonsPanel({ w, definitionId, canApprove, onConfirmed }:
           {data.season_scoped === false && (
             <p className="text-xs text-warning">This report is not season-scoped — every season shows the
               same ranking. Link a season-aware report before confirming.</p>
+          )}
+          {flaggedCount > 0 && (
+            <p className="text-xs text-warning">⚠ {flaggedCount} season{flaggedCount === 1 ? "" : "s"} need
+              attention — flagged in the table below.</p>
           )}
           {(data.seasons ?? []).length === 0 && !data.message && (
             <p className="text-xs text-muted-foreground">No seasons found in this award's range.</p>
@@ -1072,6 +1102,10 @@ function AllSeasonsPanel({ w, definitionId, canApprove, onConfirmed }:
                         {s.already_recorded
                           ? <Badge variant="success">Recorded{s.recorded_winners.length ? `: ${s.recorded_winners.join(", ")}` : ""}</Badge>
                           : <span className="text-xs text-muted-foreground">not recorded</span>}
+                        {flagOf(s) && (
+                          <span className="ml-2 inline-flex items-center gap-1 text-xs text-warning"
+                            title={flagOf(s)!}>⚠ {flagOf(s)}</span>
+                        )}
                       </td>
                     </tr>
                   );
