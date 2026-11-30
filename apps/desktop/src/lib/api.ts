@@ -1501,6 +1501,168 @@ export interface IdentityReviewRow {
   created_at: string | null;
 }
 
+// --- Awards Centre & Trophy Cabinet (Phase 2) ---
+export interface AwardVersion {
+  id: string;
+  award_definition_id: string;
+  official_name: string;
+  short_name: string | null;
+  sponsor: string | null;
+  determination_method: string | null;
+  qualification_criteria: string | null;
+  applicable_grade_scope: string | null;
+  effective_from_season: string | null;
+  effective_from_date: string | null;
+  effective_to_season: string | null;
+  effective_to_date: string | null;
+  precision: string;
+  status: string;
+  sort_order: number | null;
+}
+export interface AwardDefinition {
+  id: string;
+  organisation_id: string;
+  code: string;
+  award_kind: string;
+  statistical_classification: string | null;
+  status: string;
+  commenced_season: string | null;
+  commenced_date: string | null;
+  retired_season: string | null;
+  notes: string | null;
+  current_name: string | null;
+  versions: AwardVersion[];
+}
+export interface AwardRecipient {
+  id?: string;
+  person_id?: string | null;
+  team_id?: string | null;
+  organisation_id?: string | null;
+  recipient_type: string;
+  role: string;
+  sort_order?: number | null;
+  name?: string | null;
+}
+export interface AwardPresentation {
+  id: string;
+  organisation_id: string;
+  award_definition_id: string;
+  award_version_id: string | null;
+  version_name?: string | null;
+  season_label: string | null;
+  presentation_year: number | null;
+  presentation_date: string | null;
+  date_precision: string;
+  determination_method: string;
+  reason: string | null;
+  citation: string | null;
+  statistical_achievement: string | null;
+  presentation_status: string;
+  verification_status: string;
+  public_visible: boolean;
+  notes: string | null;
+  recipients: AwardRecipient[];
+}
+export interface TrophyGraphicAsset {
+  id?: string;
+  award_category?: string;
+  asset_kind: string;
+  shape?: string | null;
+  material?: string | null;
+  svg_key?: string | null;
+  label?: string;
+  is_artwork_outstanding?: boolean;
+  media_asset_id?: string | null;
+}
+export interface ResolvedDesign {
+  asset: TrophyGraphicAsset | null;
+  level: string;
+  authenticity: string | null;
+  svg_key?: string;
+}
+export interface CabinetTrophy {
+  id: string;
+  code: string;
+  organisation_id: string;
+  organisation_name?: string | null;
+  is_predecessor?: boolean;
+  design?: ResolvedDesign;
+  award_kind: string;
+  statistical_classification: string | null;
+  status: string;
+  current_name: string | null;
+  historical_names: string[];
+  renamed: boolean;
+  version_count: number;
+  presentation_count: number;
+  latest: {
+    presentation_year: number | null;
+    season_label: string | null;
+    version_name: string | null;
+    presentation_status: string;
+    recipients: (string | null)[];
+  } | null;
+}
+export interface PersonCabinetEntry {
+  presentation_id: string;
+  award_definition_id: string;
+  award_name: string | null;
+  current_name: string | null;
+  award_kind: string;
+  organisation_id: string;
+  organisation_name: string | null;
+  presentation_year: number | null;
+  season_label: string | null;
+  presentation_status: string;
+  verification_status: string;
+  determination_method: string;
+  citation: string | null;
+  role: string;
+  joint_with: (string | null)[];
+}
+export interface PersonCabinet {
+  total: number;
+  by_kind: Record<string, number>;
+  presentations: PersonCabinetEntry[];
+}
+export interface DesignPeriod {
+  id: string;
+  organisation_id: string;
+  name: string;
+  start_year: number | null;
+  end_year: number | null;
+  sort_order: number;
+  source: string;
+}
+export interface ApplicableVersion {
+  version: AwardVersion | null;
+  certain: boolean;
+  candidates: AwardVersion[];
+}
+export interface LinkableRecognition {
+  id: string;
+  person_id: string | null;
+  person: string | null;
+  organisation_id: string | null;
+  recognition_type: string | null;
+  title: string | null;
+  awarded_on: string | null;
+  season_label: string | null;
+  source: string;
+  suggested_recipient_type: string;
+}
+export interface ServiceLeadershipRow {
+  id: string;
+  person_id: string;
+  person: string;
+  organisation_id: string | null;
+  role: string;
+  season_label: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
+  note: string | null;
+}
+
 export const api = {
   baseUrl: getApiBase(),
   health: () => request<{ status: string; version: string; env: string }>("/api/v1/health", { auth: false }),
@@ -2258,6 +2420,99 @@ export const api = {
     if (!resp.ok) throw new ApiError(`Record book export failed (${resp.status})`, resp.status);
     return URL.createObjectURL(await resp.blob());
   },
+
+  // --- Awards Centre & Trophy Cabinet (Phase 2) ---
+  awardsCabinet: (w: string, organisationId: string, opts: { includeRetired?: boolean; includePredecessors?: boolean } = {}) =>
+    request<CabinetTrophy[]>(`/api/v1/workspaces/${w}/awards/cabinet${qs({ organisation_id: organisationId, include_retired: opts.includeRetired ?? true, include_predecessors: opts.includePredecessors ?? false })}`),
+  awardsDefinitions: (w: string, organisationId?: string, includeRetired = true) =>
+    request<AwardDefinition[]>(`/api/v1/workspaces/${w}/awards/definitions${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
+  awardsDefinition: (w: string, definitionId: string) =>
+    request<AwardDefinition & { presentations: AwardPresentation[]; physical_trophies: Record<string, unknown>[];
+            heritage: { brief_story: string | null; extended_story: string | null; commemorated_person: string | null;
+            relationship_type: string | null; verification_status: string } | null }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}`),
+  awardsApplicableVersion: (w: string, definitionId: string, opts: { year?: number; season?: string } = {}) =>
+    request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
+  awardsPresentations: (w: string, opts: { definition_id?: string; person_id?: string }) =>
+    request<AwardPresentation[]>(`/api/v1/workspaces/${w}/awards/presentations${qs(opts)}`),
+  awardsPublicExport: (w: string, organisationId: string) =>
+    request<{ auto_published: boolean; trophy_count: number; premiership_count: number; note: string;
+              trophies: { current_name: string | null; honour_board: { presentation_year: number | null; recipients: string[] }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/public-export${qs({ organisation_id: organisationId })}`),
+  awardsPremiershipCabinet: (w: string, organisationId: string) =>
+    request<{ premiership_count: number; premierships: { id: string; season_label: string | null;
+              grade_name: string | null; competition_name: string | null; outcome: string; shared: boolean;
+              winning_teams: string[]; recognition_items: { id: string; item_type: string; label: string | null;
+              is_primary: boolean; shape?: string | null; material?: string | null }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/premiership-cabinet${qs({ organisation_id: organisationId })}`),
+  awardsPersonCabinet: (w: string, personId: string) =>
+    request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
+  awardsNamedFor: (w: string, personId: string) =>
+    request<{ award_definition_id: string; current_name: string | null; relationship_type: string | null; brief_story: string | null }[]>(
+      `/api/v1/workspaces/${w}/awards/person/${personId}/awards-named-for`),
+  awardsView: (w: string, organisationId: string, mode: string, includePredecessors = false) =>
+    request<{ mode: string; rows?: { person_id: string; name: string; awards: number }[];
+              seasons?: { season: string; winners: { award_name: string | null; recipients: string[] }[] }[];
+              events?: { presentation_year: number | null; season_label: string | null; award_name: string | null; recipients: string[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/view${qs({ organisation_id: organisationId, mode, include_predecessors: includePredecessors })}`),
+  awardsGetStory: (w: string, definitionId: string) =>
+    request<Record<string, unknown> | null>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`),
+  awardsPutStory: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`, { method: "PUT", body }),
+  awardsDesignPeriods: (w: string, organisationId: string) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
+  awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions`, { method: "POST", body }),
+  awardsUpdateDefinition: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}`, { method: "PATCH", body }),
+  awardsAddVersion: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
+  awardsCorrectVersion: (w: string, versionId: string, body: Record<string, unknown>) =>
+    request<AwardVersion>(`/api/v1/workspaces/${w}/awards/versions/${versionId}`, { method: "PATCH", body }),
+  awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsCalculateCandidates: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<{ report: string | null; report_title?: string; metric: string | null; official: boolean;
+              candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[];
+              message?: string; note?: string }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-candidates`, { method: "POST", body }),
+  awardsConfirmCandidate: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/confirm-candidate`, { method: "POST", body }),
+  awardsSeedDesignLibrary: (w: string, force = false) =>
+    request<{ created: number }>(`/api/v1/workspaces/${w}/awards/design-library/seed`, { method: "POST", body: { force } }),
+  awardsDesignCoverage: (w: string, organisationId: string) =>
+    request<{ categories: { category: string; available: number; real_artwork: number; placeholders: number; meets_minimum: boolean }[]; all_categories_meet_minimum: boolean; professional_artwork_outstanding: boolean; note: string }>(
+      `/api/v1/workspaces/${w}/awards/design-coverage${qs({ organisation_id: organisationId })}`),
+  awardsDesignAssets: (w: string, opts: { category?: string; organisation_id?: string } = {}) =>
+    request<TrophyGraphicAsset[]>(`/api/v1/workspaces/${w}/awards/design-assets${qs(opts)}`),
+  awardsAssignDesign: (w: string, body: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/design-assignments`, { method: "POST", body }),
+  awardsHistoricalPreview: (w: string, rows: Record<string, unknown>[]) =>
+    request<{ index: number; status: string; message: string; input: Record<string, unknown> }[]>(
+      `/api/v1/workspaces/${w}/awards/historical/preview`, { method: "POST", body: { rows } }),
+  awardsHistoricalCommit: (w: string, organisationId: string, rows: Record<string, unknown>[]) =>
+    request<{ created: string[]; created_count: number; skipped: { index: number; status: string; message: string }[] }>(
+      `/api/v1/workspaces/${w}/awards/historical/commit`, { method: "POST", body: { organisation_id: organisationId, rows } }),
+  awardsBulkVerify: (w: string, presentationIds: string[], verificationStatus: string) =>
+    request<{ updated: string[]; count: number }>(
+      `/api/v1/workspaces/${w}/awards/presentations/bulk-verify`,
+      { method: "POST", body: { presentation_ids: presentationIds, verification_status: verificationStatus } }),
+  awardsLinkableRecognition: (w: string, organisationId?: string) =>
+    request<LinkableRecognition[]>(`/api/v1/workspaces/${w}/awards/recognition/linkable${qs({ organisation_id: organisationId })}`),
+  awardsServiceLeadership: (w: string, opts: { organisation_id?: string; person_id?: string } = {}) =>
+    request<ServiceLeadershipRow[]>(`/api/v1/workspaces/${w}/awards/service-leadership${qs(opts)}`),
+  awardsLinkRecognition: (w: string, recognitionId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/recognition/${recognitionId}/link`, { method: "POST", body }),
+  awardsLinkHonour: (w: string, honourId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/honours/${honourId}/link`, { method: "POST", body }),
+  awardsSeedDesignPeriods: (w: string, body: { organisation_id: string; force?: boolean }) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods/seed`, { method: "POST", body }),
+  awardsCreatePresentation: (w: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/presentations`, { method: "POST", body }),
+  awardsUpdatePresentation: (w: string, presentationId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/presentations/${presentationId}`, { method: "PATCH", body }),
+  awardsWithdrawPresentation: (w: string, presentationId: string, reason?: string) =>
+    request<void>(`/api/v1/workspaces/${w}/awards/presentations/${presentationId}${qs({ reason })}`, { method: "DELETE" }),
 
   // --- Phase 6: matches ---
   listMatches: (

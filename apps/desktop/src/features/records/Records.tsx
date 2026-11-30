@@ -14,6 +14,7 @@ import { Select } from "../../components/ui/select";
 import { api, ApiError, type Organisation, type RecordCategory } from "../../lib/api";
 import { openBlobUrl } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-context";
+import { OrganisationTrophyCabinet } from "../awards/OrganisationTrophyCabinet";
 
 type Seasonal = Awaited<ReturnType<typeof api.recordsSeasonal>>;
 type Upcoming = Awaited<ReturnType<typeof api.recordsUpcoming>>;
@@ -43,6 +44,8 @@ export function Records() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [clubMode, setClubMode] = useState<"primary" | "global">("primary");
+  // Organisation Trophy Cabinet target (defaults to the first club; switchable when several exist).
+  const [cabinetOrgId, setCabinetOrgId] = useState<string>("");
   // the "club lens" — restrict every record to one club's performances. "" = all clubs. Remembered.
   const [orgId, setOrgId] = useState<string>(() => {
     try { return localStorage.getItem(CLUB_LENS_KEY) ?? ""; } catch { return ""; }
@@ -128,6 +131,23 @@ export function Records() {
             <BookOpen className="h-4 w-4" aria-hidden /> Club Record Book (PDF)
           </Button>
         </div>
+
+        {clubs.length > 0 && (
+          <div className="flex flex-col gap-2">
+            {clubs.length > 1 && (
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-muted-foreground">Cabinet for</label>
+                <Select value={cabinetOrgId || clubs[0].id} onChange={(e) => setCabinetOrgId(e.target.value)}
+                  className="h-8 w-auto">
+                  {clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </Select>
+              </div>
+            )}
+            <OrganisationTrophyCabinet
+              organisationId={cabinetOrgId || clubs[0].id}
+              organisationName={clubs.find((c) => c.id === (cabinetOrgId || clubs[0].id))?.name} />
+          </div>
+        )}
 
         <Card><CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
