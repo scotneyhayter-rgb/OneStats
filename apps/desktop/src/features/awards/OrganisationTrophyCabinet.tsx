@@ -892,6 +892,16 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
           {canRecord && (def.award_kind === "statistical" || def.award_kind === "hybrid") && (
             <div className="rounded-lg border border-border p-3 space-y-2">
               <p className="text-sm font-medium">Calculate winner for a season</p>
+              {(() => {
+                const cur = def.versions.find((v) => v.status === "active") ?? def.versions[def.versions.length - 1];
+                const lr = reports.find((r) => r.id === cur?.saved_report_id);
+                return (
+                  <p className="text-xs text-muted-foreground">
+                    Ranked from report: <span className="font-medium">{lr?.name
+                      ?? "none linked — set one in “Edit criteria & setup”"}</span>
+                  </p>
+                );
+              })()}
               <div className="flex gap-2">
                 <Select value={season} onChange={(e) => setSeason(e.target.value)} className="flex-1">
                   {seasons.length === 0 && <option value="">No seasons in this award's range</option>}
@@ -921,7 +931,9 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
                     </div>
                   ))}
                   {cands.candidates.length === 0 && !cands.message && (
-                    <p className="text-xs text-muted-foreground">No qualifying candidates from the available data.</p>
+                    <p className="text-xs text-muted-foreground">No rows for {cands.season_label ?? "this season"} from
+                      the linked report. Check that the right report is linked and that its filters/qualification
+                      don't exclude this season (use “Edit criteria &amp; setup”).</p>
                   )}
                 </div>
               )}
