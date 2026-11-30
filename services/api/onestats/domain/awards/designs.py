@@ -218,6 +218,40 @@ def get_asset(conn: Connection, asset_id: Any) -> dict[str, Any] | None:
     return _asset(conn, asset_id)
 
 
+def org_default_asset(conn: Connection, workspace_id: UUID, organisation_id: UUID) -> dict[str, Any] | None:
+    """The organisation's chosen default trophy image ("organisation image"), or None. Used by
+    ``resolve_design`` and the premiership cabinet as the house fallback when nothing more specific
+    applies (never a placeholder — only a real uploaded image is stored here)."""
+    r = conn.execute(
+        text("SELECT a.* FROM organisation_default_trophy odt JOIN trophy_graphic_asset a "
+             "ON a.id = odt.trophy_graphic_asset_id "
+             "WHERE odt.workspace_id=:w AND odt.organisation_id=:o"),
+        {"w": workspace_id, "o": organisation_id}).mappings().first()
+    return _s(dict(r)) if r else None
+
+
+def set_org_default(conn: Connection, workspace_id: UUID, actor: str, organisation_id: UUID, *,
+                    trophy_graphic_asset_id: UUID) -> None:
+    """Set the organisation's default trophy image (one per org — replaces any existing choice)."""
+    conn.execute(
+        text("DELETE FROM organisation_default_trophy WHERE workspace_id=:w AND organisation_id=:o"),
+        {"w": workspace_id, "o": organisation_id})
+    conn.execute(
+        text("INSERT INTO organisation_default_trophy(workspace_id, organisation_id, "
+             "trophy_graphic_asset_id, created_by) VALUES (:w,:o,:a,:by)"),
+        {"w": workspace_id, "o": organisation_id, "a": trophy_graphic_asset_id, "by": actor})
+    audit.write_audit(conn, workspace_id, actor, "awards.org_default_trophy_set", entity="organisation",
+                      entity_id=str(organisation_id), after={"asset": str(trophy_graphic_asset_id)})
+
+
+def clear_org_default(conn: Connection, workspace_id: UUID, actor: str, organisation_id: UUID) -> None:
+    conn.execute(
+        text("DELETE FROM organisation_default_trophy WHERE workspace_id=:w AND organisation_id=:o"),
+        {"w": workspace_id, "o": organisation_id})
+    audit.write_audit(conn, workspace_id, actor, "awards.org_default_trophy_cleared", entity="organisation",
+                      entity_id=str(organisation_id))
+
+
 def resolve_design(conn: Connection, workspace_id: UUID, organisation_id: UUID, *,
                    award_definition_id: UUID, category: str | None, presentation: dict[str, Any] | None
                    ) -> dict[str, Any]:
@@ -249,6 +283,12 @@ def resolve_design(conn: Connection, workspace_id: UUID, organisation_id: UUID, 
         a = _asset(conn, row["trophy_graphic_asset_id"])
         if a:
             return {"asset": a, "level": "assignment", "authenticity": AUTHENTICITY.get(a["asset_kind"])}
+    # 3.5: the organisation's own default trophy image ("organisation image") — a deliberate house
+    # default shown for any award with no image of its own, ahead of a recommended-category guess.
+    org_default = org_default_asset(conn, workspace_id, organisation_id)
+    if org_default:
+        return {"asset": org_default, "level": "organisation_default",
+                "authenticity": AUTHENTICITY.get(org_default["asset_kind"])}
     # 4: a recommended suitable design for the category.
     if category:
         suitable = list_assets(conn, workspace_id, category=category, organisation_id=organisation_id)

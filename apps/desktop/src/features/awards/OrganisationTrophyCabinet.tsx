@@ -410,6 +410,8 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
           <Button variant="outline" disabled={seeding} onClick={seedDesigns}>Seed placeholder designs</Button>
         </div>
 
+        {canDesign && <OrgImageSection w={w} organisationId={organisationId} />}
+
         <div className="space-y-2">
           <p className="text-sm font-medium">Existing awards ({defs.length})</p>
           {defs.length === 0 && <p className="text-sm text-muted">None yet.</p>}
@@ -468,6 +470,73 @@ function awardSpan(d: AwardDefinition): string {
   if (from) return `since ${from}`;
   if (to) return `until ${to}`;
   return "";
+}
+
+/** Organisation default trophy image — the club's house image, shown for any award or premiership
+ *  that has no image of its own. (The club crest in the Trophy Room is the separate organisation logo.) */
+function OrgImageSection({ w, organisationId }: { w: string; organisationId: string }) {
+  const toast = useToast();
+  const [assetId, setAssetId] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(() => {
+    api.awardsOrgDefaultTrophy(w, organisationId)
+      .then((r) => setAssetId(r.has_image ? r.asset_id : null))
+      .catch(() => setAssetId(null));
+  }, [w, organisationId]);
+  useEffect(load, [load]);
+
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    if (assetId) {
+      api.awardsDesignAssetImageUrl(w, assetId).then((u) => {
+        if (!active) { if (u) URL.revokeObjectURL(u); return; }
+        created = u; setUrl(u);
+      }).catch(() => {});
+    } else {
+      setUrl(null);
+    }
+    return () => { active = false; if (created) URL.revokeObjectURL(created); };
+  }, [w, assetId]);
+
+  const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try { await api.awardsUploadOrgDefaultTrophy(w, organisationId, file); toast.success("Organisation image set"); load(); }
+    catch (err) { toast.error(msg(err)); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try { await api.awardsClearOrgDefaultTrophy(w, organisationId); toast.success("Organisation image removed"); load(); }
+    catch (err) { toast.error(msg(err)); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="rounded-lg border border-border p-3 space-y-2">
+      <p className="text-sm font-medium">Organisation trophy image</p>
+      <p className="text-xs text-muted">
+        One house image for this club. Any award or premiership with no image of its own shows it, ahead of
+        a placeholder. Award-specific and per-period images always take precedence.
+      </p>
+      <div className="flex items-center gap-2">
+        <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-muted/30">
+          {url
+            ? <img src={url} alt="" className="h-full w-full object-cover" />
+            : <div className="flex h-full w-full items-center justify-center text-[9px] text-muted">none</div>}
+        </div>
+        <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
+        <Button variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}>
+          {assetId ? "Replace image" : "Upload image"}
+        </Button>
+        {assetId && <Button variant="ghost" disabled={busy} onClick={remove}>Remove</Button>}
+      </div>
+    </div>
+  );
 }
 
 function PeriodStylesSection({ w, def }: { w: string; def: AwardDefinition }) {
@@ -1552,6 +1621,29 @@ function RoomPlate({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** The club's crest (its organisation logo) above a Trophy Room shelf. Renders nothing if the club has
+ *  no logo set — the crest is the organisation logo, distinct from the default trophy image. */
+function RoomCrest({ w, orgId }: { w: string; orgId: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    api.orgLogoObjectUrl(w, orgId).then((u) => {
+      if (!active) { if (u) URL.revokeObjectURL(u); return; }
+      created = u; setUrl(u);
+    }).catch(() => {});
+    return () => { active = false; if (created) URL.revokeObjectURL(created); };
+  }, [w, orgId]);
+  if (!url) return null;
+  return (
+    <img src={url} alt="" style={{
+      width: 56, height: 56, marginTop: 10, objectFit: "contain", borderRadius: "50%",
+      background: "radial-gradient(circle at 50% 38%,#fbf0cf,#d9b968 70%,#9d7a1d)", padding: 4,
+      boxShadow: "0 3px 7px rgba(0,0,0,.55), inset 0 0 0 2px rgba(201,166,74,.7)",
+    }} />
+  );
+}
+
 function RoomPennant({ season, grade, team }: { season: string | null; grade: string | null; team: string }) {
   const initials = team.split(/\s+/).filter(Boolean).map((x) => x[0]).join("").slice(0, 4).toUpperCase() || "—";
   return (
@@ -1584,11 +1676,13 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
       if (!predMap.has(k)) predMap.set(k, []);
       predMap.get(k)!.push(t);
     }
-    const out: { title: string; items: CabinetTrophy[] }[] = [];
-    if (own.length) out.push({ title: organisationName ? `${organisationName} awards` : "Club awards", items: own });
-    for (const [k, items] of predMap) out.push({ title: k, items });
+    const out: { title: string; orgId: string; items: CabinetTrophy[] }[] = [];
+    if (own.length) out.push({ title: organisationName ? `${organisationName} awards` : "Club awards",
+      orgId: organisationId, items: own });
+    for (const [, items] of predMap) out.push({ title: items[0]?.organisation_name ?? "Predecessor club",
+      orgId: items[0]?.organisation_id ?? "", items });
     return out;
-  }, [trophies, organisationName]);
+  }, [trophies, organisationName, organisationId]);
 
   if (trophies === null) return <p className="text-sm text-muted">Loading…</p>;
   if (trophies.length === 0) return <p className="text-sm text-muted">No awards to display yet.</p>;
@@ -1604,7 +1698,10 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
       }}>
         {sections.map((sec) => (
           <div key={sec.title}>
-            <RoomPlate>{sec.title}</RoomPlate>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              {sec.orgId && <RoomCrest w={w} orgId={sec.orgId} />}
+              <RoomPlate>{sec.title}</RoomPlate>
+            </div>
             <div style={{
               display: "grid", gap: 14, justifyItems: "center", padding: "6px 4px 0",
               gridTemplateColumns: "repeat(auto-fit,minmax(118px,1fr))",

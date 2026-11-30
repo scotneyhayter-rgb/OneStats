@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from onestats.domain import audit
+from onestats.domain.awards import designs
 
 ITEM_TYPES = ("cup", "shield", "pennant", "flag", "banner", "medal", "plaque", "other")
 
@@ -112,12 +113,17 @@ def grouped_premierships(conn: Connection, workspace_id: UUID, organisation_id: 
         g["seasons"].append({"premiership_id": p["id"], "season_label": p.get("season_label"),
                              "winning_teams": p.get("winning_teams", []), "shared": p.get("shared")})
         g["count"] += 1
+    # House default ("organisation image") — any group with no per-(competition, grade) style falls back
+    # to it, so a club can set one image that covers every premiership line at once.
+    org_default = designs.org_default_asset(conn, workspace_id, organisation_id)
     out = []
     for key in order:
         g = groups[key]
         asset = _style_asset(conn, workspace_id, organisation_id,
                              UUID(g["competition_id"]) if g["competition_id"] else None,
                              UUID(g["grade_id"]) if g["grade_id"] else None)
+        if asset is None and org_default:
+            asset = org_default
         g["style_asset"] = asset
         g["has_image"] = bool(asset and asset.get("asset_kind") == "photograph" and asset.get("media_asset_id"))
         out.append(g)
