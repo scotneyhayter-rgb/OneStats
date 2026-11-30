@@ -758,3 +758,23 @@ def test_per_period_trophy_style(conn):
     assert row["trophy"]["has_image"] is True and row["trophy"]["asset_id"] == a1
     pcab = cabinet.person_cabinet(conn, wid, person)
     assert pcab["presentations"][0]["trophy"]["asset_id"] == a1
+
+
+def test_premiership_style_per_competition_grade(conn):
+    """A premiership trophy image is stored per (competition, grade), read back, and cleared."""
+    wid = _ws(conn, "AW PREM STYLE")
+    oid = _org(conn, wid)
+    mid = conn.execute(text(
+        "INSERT INTO media_asset(workspace_id, storage_provider, storage_locator, content_type, kind, "
+        "created_by) VALUES (:w,'internal','prem/a.png','image/png','premiership_photo',:by) RETURNING id"),
+        {"w": wid, "by": ACTOR}).scalar_one()
+    asset = designs.create_photo_asset(conn, wid, ACTOR, organisation_id=oid, award_category="premiership",
+                                       media_asset_id=mid, label="A Grade")
+    premierships_cab.set_style(conn, wid, ACTOR, oid, competition_id=None, grade_id=None,
+                               trophy_graphic_asset_id=UUID(asset["id"]))
+    got = premierships_cab._style_asset(conn, wid, oid, None, None)
+    assert got and got["id"] == asset["id"] and got["asset_kind"] == "photograph"
+    premierships_cab.clear_style(conn, wid, ACTOR, oid, competition_id=None, grade_id=None)
+    assert premierships_cab._style_asset(conn, wid, oid, None, None) is None
+    g = premierships_cab.grouped_premierships(conn, wid, oid)
+    assert g["groups"] == [] and g["premiership_count"] == 0
