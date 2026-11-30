@@ -712,6 +712,16 @@ def test_trophy_photo_set_clear_surfaces_in_cabinet(conn):
     assert any(t["id"] == did and t["has_photo"] is True
                for t in cabinet.organisation_cabinet(conn, wid, oid))
     assert definitions.get_definition(conn, UUID(did))["photo_media_asset_id"] == str(aid)
+    # The award photo also flows onto a player's win badge (honour board / player cabinet), not just the
+    # org cabinet, so the player profile shows the real trophy instead of a placeholder.
+    person = people.create_person(conn, wid, ACTOR, display_name="Medallist")
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=UUID(did),
+                                      presentation_year=2015, date_precision="year",
+                                      recipients=[{"person_id": person}])
+    badge = cabinet.person_cabinet(conn, wid, person)["presentations"][0]["trophy"]
+    assert badge["has_image"] is True and badge["photo_definition_id"] == did and badge["asset_id"] is None
+    detail = cabinet.trophy_detail(conn, wid, UUID(did))["presentations"][0]["trophy"]
+    assert detail["has_image"] is True and detail["photo_definition_id"] == did
     # Clear → back to placeholder; the media asset still exists.
     definitions.clear_photo(conn, wid, ACTOR, UUID(did))
     assert definitions.get_definition(conn, UUID(did))["photo_media_asset_id"] is None

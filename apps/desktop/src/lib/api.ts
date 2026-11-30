@@ -1616,6 +1616,7 @@ export interface CabinetTrophy {
 export interface TrophyBadge {
   has_image: boolean;
   asset_id: string | null;
+  photo_definition_id?: string | null;
   shape: string | null;
   material: string | null;
   outstanding: boolean;
