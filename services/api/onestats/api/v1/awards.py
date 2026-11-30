@@ -644,6 +644,50 @@ def clear_premiership_style(workspace_id: UUID, organisation_id: UUID, settings:
     return {"ok": True}
 
 
+@router.get("/organisations/{organisation_id}/default-trophy")
+def get_org_default_trophy(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                           ctx: ViewCtx) -> dict[str, Any]:
+    """The organisation's chosen default trophy image ("organisation image"), if any."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        a = designs.org_default_asset(conn, workspace_id, organisation_id)
+    has_image = bool(a and a.get("asset_kind") == "photograph" and a.get("media_asset_id"))
+    return {"has_image": has_image, "asset_id": a["id"] if has_image else None}
+
+
+@router.post("/organisations/{organisation_id}/default-trophy", status_code=status.HTTP_201_CREATED)
+async def upload_org_default_trophy(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                                    ctx: DesignCtx, file: UploadFile) -> dict[str, Any]:
+    """Upload the organisation's default trophy image. Any award (or premiership) with no image of its
+    own then shows it, ahead of a recommended-category guess or the generic placeholder."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty_file")
+    if not (file.content_type or "").lower().startswith("image/"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "not_an_image")
+    if len(raw) > settings.max_media_bytes:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file_too_large")
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        media = media_assets.create_internal_asset(
+            conn, settings, workspace_id, str(ctx.user["id"]), raw=raw,
+            content_type=file.content_type or "image/png",
+            original_filename=file.filename, kind="org_default_trophy")
+        asset = designs.create_photo_asset(
+            conn, workspace_id, str(ctx.user["id"]), organisation_id=organisation_id,
+            award_category="organisation", media_asset_id=media["id"], label="Organisation trophy image")
+        designs.set_org_default(conn, workspace_id, str(ctx.user["id"]), organisation_id,
+                                trophy_graphic_asset_id=UUID(asset["id"]))
+    return {"ok": True, "has_image": True, "asset_id": str(asset["id"])}
+
+
+@router.delete("/organisations/{organisation_id}/default-trophy")
+def clear_org_default_trophy(workspace_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                             ctx: DesignCtx) -> dict[str, Any]:
+    """Remove the organisation's default trophy image (awards revert to recommended/placeholder)."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        designs.clear_org_default(conn, workspace_id, str(ctx.user["id"]), organisation_id)
+    return {"ok": True, "has_image": False}
+
+
 @router.post("/premierships/{premiership_id}/recognition-items", status_code=status.HTTP_201_CREATED)
 def add_premiership_item(workspace_id: UUID, premiership_id: UUID, body: PremiershipItemBody,
                          settings: SettingsDep, ctx: DesignCtx) -> dict[str, Any]:

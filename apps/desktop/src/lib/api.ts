@@ -2499,6 +2499,24 @@ export const api = {
     request<{ ok: boolean }>(
       `/api/v1/workspaces/${w}/awards/premiership-style${qs({ organisation_id: organisationId, competition_id: scope.competition_id ?? undefined, grade_id: scope.grade_id ?? undefined })}`,
       { method: "DELETE" }),
+  awardsOrgDefaultTrophy: (w: string, organisationId: string) =>
+    request<{ has_image: boolean; asset_id: string | null }>(
+      `/api/v1/workspaces/${w}/awards/organisations/${organisationId}/default-trophy`),
+  awardsUploadOrgDefaultTrophy: async (w: string, organisationId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(
+      `${getApiBase()}/api/v1/workspaces/${w}/awards/organisations/${organisationId}/default-trophy`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; has_image: boolean; asset_id: string }>;
+  },
+  awardsClearOrgDefaultTrophy: (w: string, organisationId: string) =>
+    request<{ ok: boolean; has_image: boolean }>(
+      `/api/v1/workspaces/${w}/awards/organisations/${organisationId}/default-trophy`, { method: "DELETE" }),
   awardsPersonCabinet: (w: string, personId: string) =>
     request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
   awardsNamedFor: (w: string, personId: string) =>

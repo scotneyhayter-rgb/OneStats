@@ -778,3 +778,62 @@ def test_premiership_style_per_competition_grade(conn):
     assert premierships_cab._style_asset(conn, wid, oid, None, None) is None
     g = premierships_cab.grouped_premierships(conn, wid, oid)
     assert g["groups"] == [] and g["premiership_count"] == 0
+
+
+def test_org_default_trophy_is_house_fallback(conn):
+    """The organisation's default image shows for awards/premierships with no image of their own, but
+    never overrides an award's own period/explicit image; premiership groups fall back to it too."""
+    wid = _ws(conn, "AW ORG IMG")
+    oid = _org(conn, wid)
+
+    def _photo(tag):
+        mid = conn.execute(text(
+            "INSERT INTO media_asset(workspace_id, storage_provider, storage_locator, content_type, kind, "
+            "created_by) VALUES (:w,'internal',:loc,'image/png','org_default_trophy',:by) RETURNING id"),
+            {"w": wid, "loc": f"org/{tag}.png", "by": ACTOR}).scalar_one()
+        return designs.create_photo_asset(conn, wid, ACTOR, organisation_id=oid,
+                                          award_category="organisation", media_asset_id=mid, label=tag)
+
+    house = _photo("house")
+    designs.set_org_default(conn, wid, ACTOR, oid, trophy_graphic_asset_id=UUID(house["id"]))
+    assert designs.org_default_asset(conn, wid, oid)["id"] == house["id"]
+
+    # An award with no image of its own resolves to the house default (level organisation_default).
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Best Clubman")
+    did = UUID(d["id"])
+    r = designs.resolve_design(conn, wid, oid, award_definition_id=did, category="service",
+                               presentation={"presentation_year": 1990})
+    assert r["level"] == "organisation_default" and r["asset"]["id"] == house["id"]
+
+    # An award's own explicit image still wins over the house default.
+    own = _photo("own")
+    designs.assign_design(conn, wid, ACTOR, award_definition_id=did, trophy_graphic_asset_id=UUID(own["id"]))
+    r2 = designs.resolve_design(conn, wid, oid, award_definition_id=did, category="service",
+                                presentation={"presentation_year": 1990})
+    assert r2["level"] == "assignment" and r2["asset"]["id"] == own["id"]
+
+    # A second award (no image) shows the house default on the cabinet honour board.
+    d2 = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Rookie")
+    did2 = UUID(d2["id"])
+    person = people.create_person(conn, wid, ACTOR, display_name="Newcomer")
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did2,
+                                      presentation_year=1995, date_precision="year",
+                                      recipients=[{"person_id": person}])
+    row = cabinet.trophy_detail(conn, wid, did2)["presentations"][0]
+    assert row["trophy"]["has_image"] is True and row["trophy"]["asset_id"] == house["id"]
+
+    # A premiership group with no per-(competition, grade) style falls back to the house default.
+    cid = competitions.create_competition(conn, wid, ACTOR, name="Saturday League")
+    tid = teams.create_team(conn, wid, ACTOR, organisation_id=oid, name="First XI")
+    pid = conn.execute(text("INSERT INTO premiership(workspace_id, competition_id, outcome) "
+                            "VALUES (:w,:c,'awarded') RETURNING id"), {"w": wid, "c": cid}).scalar_one()
+    conn.execute(text("INSERT INTO premiership_team(workspace_id, premiership_id, team_id, role) "
+                      "VALUES (:w,:p,:t,'winner')"), {"w": wid, "p": pid, "t": tid})
+    grp = premierships_cab.grouped_premierships(conn, wid, oid)["groups"][0]
+    assert grp["has_image"] is True and grp["style_asset"]["id"] == house["id"]
+
+    # Clearing the house default reverts those awards/premierships to no image.
+    designs.clear_org_default(conn, wid, ACTOR, oid)
+    assert designs.org_default_asset(conn, wid, oid) is None
+    assert cabinet.trophy_detail(conn, wid, did2)["presentations"][0]["trophy"]["has_image"] is False
+    assert premierships_cab.grouped_premierships(conn, wid, oid)["groups"][0]["has_image"] is False
