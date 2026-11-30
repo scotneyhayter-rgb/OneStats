@@ -71,6 +71,7 @@ def _trophies_for_org(conn: Connection, workspace_id: UUID, organisation_id: UUI
             "organisation_name": org_name,
             "is_predecessor": is_predecessor,
             "design": design,
+            "has_photo": bool(d.get("photo_media_asset_id")),
             "award_kind": d["award_kind"],
             "statistical_classification": d["statistical_classification"],
             "status": d["status"],
