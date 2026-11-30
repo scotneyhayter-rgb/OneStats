@@ -497,6 +497,44 @@ def test_calculate_candidates_never_official(conn):
     assert "not official" in r1["note"].lower()
 
 
+def test_calculate_all_seasons_and_batch_confirm(conn):
+    """Calculate every season in one pass, confirm several at once, and never re-record a season."""
+    from onestats.domain.stats import saved_reports
+    wid = _ws(conn, "AW ALL SEASONS")
+    oid = _org(conn, wid)
+    cid = competitions.create_competition(conn, wid, ACTOR, name="District League")
+    competitions.create_season(conn, wid, ACTOR, cid, label="2021-22")
+    competitions.create_season(conn, wid, ACTOR, cid, label="2022-23")
+    competitions.create_season(conn, wid, ACTOR, cid, label="2023-24")
+    sr = saved_reports.create(conn, wid, ACTOR, name="Runs", report="batting", config={})
+    # Single version, report linked, effective from 2022-23 — the 2021-22 season is outside the range.
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid,
+                                      official_name="Leading Run Scorer", award_kind="statistical",
+                                      saved_report_id=sr["id"], effective_from_season="2022-23")
+    did = UUID(d["id"])
+
+    allc = candidates.calculate_all_seasons(conn, wid, did)
+    labels = [s["season_label"] for s in allc["seasons"]]
+    assert labels == ["2022-23", "2023-24"]          # 2021-22 excluded by effective range
+    assert allc["official"] is False and allc["season_scoped"] is True
+    assert all(s["already_recorded"] is False for s in allc["seasons"])
+
+    # Confirm both seasons in one batch (explicit recipients — candidate data is not required to record).
+    person = people.create_person(conn, wid, ACTOR, display_name="Top Bat")
+    res = candidates.confirm_candidates_batch(conn, wid, ACTOR, did, selections=[
+        {"season_label": "2022-23", "person_id": str(person)},
+        {"season_label": "2023-24", "person_id": str(person)}])
+    assert res["created_count"] == 2 and res["skipped_count"] == 0
+
+    # Re-running shows both seasons recorded, and a re-confirm skips them (never double-records).
+    allc2 = candidates.calculate_all_seasons(conn, wid, did)
+    assert all(s["already_recorded"] and "Top Bat" in s["recorded_winners"] for s in allc2["seasons"])
+    res2 = candidates.confirm_candidates_batch(conn, wid, ACTOR, did, selections=[
+        {"season_label": "2022-23", "person_id": str(person)},
+        {"season_label": "2023-24", "person_id": str(person)}])
+    assert res2["created_count"] == 0 and res2["skipped_count"] == 2
+
+
 def test_confirm_candidate_creates_unverified_presentation(conn):
     wid = _ws(conn, "AW CONFIRM")
     oid = _org(conn, wid)

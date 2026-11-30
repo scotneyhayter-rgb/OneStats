@@ -287,6 +287,25 @@ class ConfirmCandidateBody(BaseModel):
                                      pattern="^(unverified|supported|disputed|corrected)$")
 
 
+class CalculateAllSeasonsBody(BaseModel):
+    saved_report_id: UUID | None = None
+    top: int = 3
+
+
+class BatchSelection(BaseModel):
+    season_label: str
+    person_id: UUID
+    presentation_year: int | None = None
+    award_version_id: UUID | None = None
+    citation: str | None = None
+
+
+class ConfirmCandidatesBatchBody(BaseModel):
+    selections: list[BatchSelection]
+    saved_report_id: UUID | None = None
+    skip_recorded: bool = True
+
+
 class LinkRecognitionBody(BaseModel):
     award_definition_id: UUID
     award_version_id: UUID | None = None
@@ -846,6 +865,32 @@ def confirm_candidate(workspace_id: UUID, definition_id: UUID, body: ConfirmCand
         try:
             return candidates.confirm_candidate(conn, workspace_id, str(ctx.user["id"]), definition_id,
                                                 **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/definitions/{definition_id}/calculate-all-seasons")
+def calculate_all_seasons(workspace_id: UUID, definition_id: UUID, body: CalculateAllSeasonsBody,
+                          settings: SettingsDep, ctx: RecordCtx) -> dict[str, Any]:
+    """Suggest candidates for every season in the award's effective range at once (read-only)."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return candidates.calculate_all_seasons(conn, workspace_id, definition_id,
+                                                    **body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.post("/definitions/{definition_id}/confirm-candidates-batch", status_code=status.HTTP_201_CREATED)
+def confirm_candidates_batch(workspace_id: UUID, definition_id: UUID, body: ConfirmCandidatesBatchBody,
+                             settings: SettingsDep, ctx: ApproveCtx) -> dict[str, Any]:
+    """Confirm several seasons' recipients in one call; already-recorded seasons are skipped by default."""
+    payload = body.model_dump(exclude_none=True)
+    payload["selections"] = [s.model_dump(exclude_none=True) for s in body.selections]
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return candidates.confirm_candidates_batch(conn, workspace_id, str(ctx.user["id"]),
+                                                       definition_id, **payload)
         except ValueError as exc:
             raise _err(exc) from exc
 

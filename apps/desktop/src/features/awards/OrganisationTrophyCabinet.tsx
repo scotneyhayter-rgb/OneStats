@@ -877,6 +877,11 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
               )}
             </div>
           )}
+
+          {canRecord && (def.award_kind === "statistical" || def.award_kind === "hybrid") && (
+            <AllSeasonsPanel w={w} definitionId={def.id} canApprove={canApprove}
+              onConfirmed={() => { setCands(null); reload(); }} />
+          )}
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium">Honour board ({def.presentations.length})</p>
             {canRecord && <Button onClick={() => onAddWinner(def.id)}>Add winner</Button>}
@@ -929,6 +934,117 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Calculate suggested winners for every season of a statistical award at once, then confirm the chosen
+ *  ones in a single batch. Seasons already recorded are shown but never re-recorded. */
+function AllSeasonsPanel({ w, definitionId, canApprove, onConfirmed }:
+  { w: string; definitionId: string; canApprove: boolean; onConfirmed: () => void }) {
+  const toast = useToast();
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.awardsCalculateAllSeasons>> | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    setBusy(true);
+    try {
+      const res = await api.awardsCalculateAllSeasons(w, definitionId, {});
+      setData(res);
+      setSelected(new Set((res.seasons ?? [])
+        .filter((s) => !s.already_recorded && s.top?.person_id)
+        .map((s) => s.season_label)));
+    } catch (e) { toast.error(msg(e)); } finally { setBusy(false); }
+  };
+
+  const toggle = (label: string) => setSelected((prev) => {
+    const next = new Set(prev);
+    next.has(label) ? next.delete(label) : next.add(label);
+    return next;
+  });
+
+  const confirmSelected = async () => {
+    if (!data) return;
+    const selections = (data.seasons ?? [])
+      .filter((s) => selected.has(s.season_label) && s.top?.person_id)
+      .map((s) => ({ season_label: s.season_label, person_id: s.top!.person_id! }));
+    if (selections.length === 0) { toast.error("No seasons selected"); return; }
+    setBusy(true);
+    try {
+      const res = await api.awardsConfirmCandidatesBatch(w, definitionId, { selections });
+      toast.success(`Recorded ${res.created_count} season${res.created_count === 1 ? "" : "s"}` +
+        (res.skipped_count ? `, skipped ${res.skipped_count}` : ""));
+      setData(null); setSelected(new Set()); onConfirmed();
+    } catch (e) { toast.error(msg(e)); } finally { setBusy(false); }
+  };
+
+  const selectable = (data?.seasons ?? []).filter((s) => !s.already_recorded && s.top?.person_id);
+
+  return (
+    <div className="rounded-lg border border-border p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">Calculate every season at once</p>
+        <Button variant="outline" disabled={busy} onClick={run}>
+          {data ? "Recalculate" : "Calculate all seasons"}
+        </Button>
+      </div>
+      <p className="text-xs text-muted">
+        Suggests a winner for each season in the award's range from its linked report. Nothing is official
+        until you confirm; seasons already recorded are shown but never re-recorded.
+      </p>
+      {data && (
+        <>
+          {data.message && <p className="text-xs text-warning">{data.message}</p>}
+          {data.note && <p className="text-[11px] text-muted">{data.note}</p>}
+          {data.season_scoped === false && (
+            <p className="text-xs text-warning">This report is not season-scoped — every season shows the
+              same ranking. Link a season-aware report before confirming.</p>
+          )}
+          {(data.seasons ?? []).length === 0 && !data.message && (
+            <p className="text-xs text-muted">No seasons found in this award's range.</p>
+          )}
+          {(data.seasons ?? []).length > 0 && (
+            <table className="w-full text-sm">
+              <thead className="text-left text-muted">
+                <tr><th className="py-1 w-6"></th><th>Season</th><th>Suggested winner</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                {data.seasons!.map((s) => {
+                  const canPick = canApprove && !s.already_recorded && !!s.top?.person_id;
+                  return (
+                    <tr key={s.season_label} className="border-t border-border">
+                      <td className="py-1">
+                        {canPick && (
+                          <input type="checkbox" checked={selected.has(s.season_label)}
+                            onChange={() => toggle(s.season_label)} />
+                        )}
+                      </td>
+                      <td className="py-1 tabular-nums">{s.season_label}</td>
+                      <td>
+                        {s.top
+                          ? <>{s.top.name ?? "—"}{s.top.value != null ? ` (${String(s.top.value)})` : ""}
+                              {s.top.qualified === false && <span className="ml-1 text-xs text-warning">unqualified</span>}</>
+                          : <span className="text-muted">no candidate</span>}
+                      </td>
+                      <td>
+                        {s.already_recorded
+                          ? <Badge variant="success">Recorded{s.recorded_winners.length ? `: ${s.recorded_winners.join(", ")}` : ""}</Badge>
+                          : <span className="text-xs text-muted">not recorded</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          {canApprove && selectable.length > 0 && (
+            <Button disabled={busy || selected.size === 0} onClick={confirmSelected}>
+              Confirm {selected.size} selected season{selected.size === 1 ? "" : "s"}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

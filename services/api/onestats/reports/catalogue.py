@@ -646,6 +646,18 @@ def catalogue_metadata() -> dict[str, Any]:
 
 # --- resolution + enrichment ----------------------------------------------------------------------
 
+def report_supports_season(report: str) -> bool:
+    """Whether a season-by-season calculation is meaningful for this report. A catalogue entry declares
+    its scopes, so season support is 'season' in its filters; a base report type (no catalogue entry)
+    is scoped by the engine, which honours a season_label filter, so season support is assumed. An
+    unknown report supports nothing."""
+    try:
+        _, entry, _, _ = _resolve(report)
+    except ValueError:
+        return False
+    return ("season" in entry.filters) if entry else True
+
+
 def _resolve(report: str) -> tuple[str, CatEntry | None, str, list[Column]]:
     """Return (base_type, entry_or_None, title, columns) for a catalogue id or a base type key."""
     if report in CAT_BY_ID:
