@@ -847,6 +847,17 @@ def historical_commit(workspace_id: UUID, body: HistoricalCommitBody, settings: 
             raise _err(exc) from exc
 
 
+@router.get("/definitions/{definition_id}/seasons")
+def award_seasons(workspace_id: UUID, definition_id: UUID, settings: SettingsDep,
+                  ctx: ViewCtx) -> dict[str, Any]:
+    """Season labels selectable for this award's winner calculation (within its effective range)."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return {"seasons": candidates.award_seasons(conn, workspace_id, definition_id)}
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
 @router.post("/definitions/{definition_id}/calculate-candidates")
 def calculate_candidates(workspace_id: UUID, definition_id: UUID, body: CalculateCandidatesBody,
                          settings: SettingsDep, ctx: RecordCtx) -> dict[str, Any]:
