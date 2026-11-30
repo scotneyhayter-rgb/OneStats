@@ -8,7 +8,7 @@
  * recipients / dates / versions are explicit, and when the historically applicable version is uncertain the
  * form requires a choice rather than guessing (Admin §7).
  */
-import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
@@ -232,7 +232,8 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
 // --------------------------------------------------------------------------- Manage Awards
 
 /** Cabinet thumbnail: the award's real photograph when one is uploaded, else the SVG placeholder. */
-function TrophyThumb({ w, t, size }: { w: string; t: CabinetTrophy; size: number }) {
+function TrophyThumb({ w, t, size, reflect = false }:
+  { w: string; t: CabinetTrophy; size: number; reflect?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const designAsset = t.design?.asset;
   // A resolved photograph design asset (e.g. a per-period image) renders as a real image too.
@@ -250,13 +251,24 @@ function TrophyThumb({ w, t, size }: { w: string; t: CabinetTrophy; size: number
     else setUrl(null);
     return () => { active = false; if (created) URL.revokeObjectURL(created); };
   }, [w, t.id, t.has_photo, photoAssetId]);
-  if ((t.has_photo || photoAssetId) && url) {
-    return <img src={url} alt="" className="rounded object-cover shrink-0"
-      style={{ width: size, height: size }} />;
-  }
-  return <TrophyGraphic shape={t.design?.asset?.shape ?? t.design?.svg_key?.split(":")[0] ?? "cup"}
-    material={t.design?.asset?.material ?? t.design?.svg_key?.split(":")[1] ?? "gold"}
-    size={size} outstanding={t.design?.asset?.is_artwork_outstanding ?? true} />;
+  const node = (t.has_photo || photoAssetId) && url
+    ? <img src={url} alt="" className="rounded object-cover shrink-0" style={{ width: size, height: size }} />
+    : <TrophyGraphic shape={t.design?.asset?.shape ?? t.design?.svg_key?.split(":")[0] ?? "cup"}
+        material={t.design?.asset?.material ?? t.design?.svg_key?.split(":")[1] ?? "gold"}
+        size={size} outstanding={t.design?.asset?.is_artwork_outstanding ?? true} />;
+  if (!reflect) return node;
+  // A faint, upside-down echo on the polished shelf so the trophy sits on a surface. Clipped to ~45% so
+  // only the base's reflection pools near the shelf rather than a full-height ghost.
+  const fade = "linear-gradient(to bottom, rgba(0,0,0,.55), transparent 85%)";
+  return (
+    <span style={{ display: "flex", flexDirection: "column", alignItems: "center", lineHeight: 0 }}>
+      {node}
+      <span aria-hidden style={{ height: Math.round(size * 0.45), overflow: "hidden", marginTop: 1,
+        opacity: 0.16, WebkitMaskImage: fade, maskImage: fade }}>
+        <span style={{ display: "block", transform: "scaleY(-1)" }}>{node}</span>
+      </span>
+    </span>
+  );
 }
 
 /** Per-award photo control in Manage Awards: upload / replace / remove a real trophy photograph. */
@@ -1720,11 +1732,30 @@ function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
 // --------------------------------------------------------------------------- Trophy Room (showcase view)
 
 const ROOM = {
-  wood: "linear-gradient(180deg,#9a6435,#6d3f22 14%,#3c2112 86%,#271008)",
-  woodBar: "linear-gradient(180deg,#9a6435,#6d3f22 40%,#3c2112)",
-  velvet: "linear-gradient(180deg,rgba(14,32,62,.92),rgba(7,16,34,.97))",
+  // wood grain layered over the base timber gradient
+  wood: "repeating-linear-gradient(91deg,rgba(0,0,0,.05) 0 2px,rgba(255,255,255,.015) 2px 5px)," +
+    "linear-gradient(180deg,#9a6435,#6d3f22 14%,#3c2112 86%,#271008)",
+  // navy velvet with a warm spotlight pooling from the top of the case
+  velvet: "radial-gradient(130% 60% at 50% 0%,rgba(78,120,180,.22),transparent 60%)," +
+    "linear-gradient(180deg,rgba(14,32,62,.95),rgba(7,16,34,.98))",
   plate: "linear-gradient(180deg,#f6e6a6,#e3c15c 50%,#a7831f)",
+  // a shelf board with a lit top and a dark front face
+  board: "linear-gradient(180deg,#b07a46 0%,#7c4a28 42%,#4a2a16 43%,#2c160b 100%)",
+  // two angled glass reflections for the display-case front
+  glass: "linear-gradient(118deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,0) 17%)," +
+    "linear-gradient(118deg,rgba(255,255,255,0) 53%,rgba(255,255,255,.06) 60%,rgba(255,255,255,0) 66%)",
 };
+
+/** A wooden display shelf with a 3-D front lip (lit top edge, dark underside) and a thin brass strip. */
+function ShelfBoard() {
+  return (
+    <div style={{ position: "relative", height: 16, margin: "2px 8px 0", borderRadius: 3, background: ROOM.board,
+      boxShadow: "0 12px 18px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,220,170,.4)" }}>
+      <div style={{ position: "absolute", left: 0, right: 0, top: "42%", height: 1.5,
+        background: "linear-gradient(90deg,transparent,rgba(217,185,104,.8),transparent)" }} />
+    </div>
+  );
+}
 
 function RoomPlate({ children }: { children: React.ReactNode }) {
   return (
@@ -1762,15 +1793,23 @@ function RoomCrest({ w, orgId }: { w: string; orgId: string }) {
 
 function RoomPennant({ season, grade, team }: { season: string | null; grade: string | null; team: string }) {
   const initials = team.split(/\s+/).filter(Boolean).map((x) => x[0]).join("").slice(0, 4).toUpperCase() || "—";
+  const uid = useId().replace(/:/g, "");
   return (
-    <svg width="78" height="138" viewBox="0 0 84 150" aria-hidden="true"
-      style={{ filter: "drop-shadow(0 8px 10px rgba(0,0,0,.45))", maxWidth: "100%", height: "auto" }}>
-      <path d="M8 6 H76 L42 126 Z" fill="#13284e" stroke="#e3c15c" strokeWidth="2" />
-      <path d="M14 13 H70 L42 114 Z" fill="none" stroke="#e3c15c" strokeWidth="1" opacity=".5" />
-      <text x="42" y="33" textAnchor="middle" fontFamily="Georgia,serif" fontSize="13" fontWeight="600" fill="#e3c15c">{initials}</text>
-      <text x="42" y="53" textAnchor="middle" fontFamily="sans-serif" fontSize="12" fill="#f4ead0">{season ?? ""}</text>
-      <text x="42" y="71" textAnchor="middle" fontFamily="sans-serif" fontSize="10" fill="#cdb98a">{grade ?? ""}</text>
-      <text x="42" y="90" textAnchor="middle" fontFamily="Georgia,serif" fontSize="8.5" letterSpacing="1.3" fill="#e3c15c">PREMIERS</text>
+    <svg width="80" height="140" viewBox="0 0 84 150" aria-hidden="true"
+      style={{ filter: "drop-shadow(0 8px 10px rgba(0,0,0,.5))", maxWidth: "100%", height: "auto" }}>
+      <defs>
+        <linearGradient id={`pen${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#1c3a63" /><stop offset="1" stopColor="#0d1b36" />
+        </linearGradient>
+      </defs>
+      {/* swallowtail: a notch cut into the hanging edge */}
+      <path d="M8 6 H76 L76 112 L42 96 L8 112 Z" fill={`url(#pen${uid})`} stroke="#e3c15c" strokeWidth="2" />
+      <path d="M14 13 H70 L70 100 L42 88 L14 100 Z" fill="none" stroke="#e3c15c" strokeWidth="1" opacity=".45" />
+      <path d="M12 9 V104" stroke="#fff" strokeWidth="2" opacity=".12" />
+      <text x="42" y="37" textAnchor="middle" fontFamily="Georgia,serif" fontSize="15" fontWeight="700" fill="#e3c15c">{initials}</text>
+      <text x="42" y="57" textAnchor="middle" fontFamily="sans-serif" fontSize="12" fill="#f4ead0">{season ?? ""}</text>
+      <text x="42" y="74" textAnchor="middle" fontFamily="sans-serif" fontSize="10" fill="#cdb98a">{grade ?? ""}</text>
+      <text x="42" y="91" textAnchor="middle" fontFamily="Georgia,serif" fontSize="8.5" letterSpacing="1.2" fill="#e3c15c">PREMIERS</text>
     </svg>
   );
 }
@@ -1809,9 +1848,13 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
       boxShadow: "0 24px 60px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.14), inset 0 -3px 8px rgba(0,0,0,.5)",
     }}>
       <div style={{
+        position: "relative", overflow: "hidden",
         borderRadius: 9, padding: "4px 12px 18px", background: ROOM.velvet,
         boxShadow: "inset 0 0 0 2px rgba(201,166,74,.35), inset 0 10px 40px rgba(0,0,0,.55)",
       }}>
+        {/* glass display-case front: two angled reflections, never intercepting clicks */}
+        <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 3, pointerEvents: "none",
+          background: ROOM.glass, mixBlendMode: "screen" }} />
         {sections.map((sec) => (
           <div key={sec.title}>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -1826,9 +1869,14 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
                 <button key={t.id} onClick={() => onOpen(t.id)} title={t.current_name ?? t.code}
                   style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%",
                     maxWidth: 168, background: "none", border: "none", cursor: "pointer", padding: 0 }}>
-                  <TrophyThumb w={w} t={t} size={60} />
+                  <div style={{ position: "relative", display: "flex", justifyContent: "center", width: "100%" }}>
+                    {/* warm spotlight pooling behind the trophy */}
+                    <div aria-hidden style={{ position: "absolute", width: 92, height: 92, top: 2, borderRadius: "50%",
+                      background: "radial-gradient(circle, rgba(255,241,205,.22), transparent 68%)", pointerEvents: "none" }} />
+                    <TrophyThumb w={w} t={t} size={60} reflect />
+                  </div>
                   <div style={{
-                    marginTop: -4, width: "100%", padding: "7px 8px", borderRadius: 4, textAlign: "center",
+                    marginTop: -2, width: "100%", padding: "7px 8px", borderRadius: 4, textAlign: "center",
                     background: ROOM.plate, boxShadow: "0 3px 6px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.55)",
                   }}>
                     <span style={{ display: "block", color: "#1c1206", fontWeight: 600, fontSize: 12, lineHeight: 1.15 }}>
@@ -1840,8 +1888,7 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
                 </button>
               ))}
             </div>
-            <div style={{ height: 14, margin: "4px 8px 0", borderRadius: 3, background: ROOM.woodBar,
-              boxShadow: "0 10px 16px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.18)" }} />
+            <ShelfBoard />
           </div>
         ))}
 
@@ -1857,8 +1904,7 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
                   team={p.winning_teams[0] ?? organisationName ?? ""} />
               ))}
             </div>
-            <div style={{ height: 14, margin: "4px 8px 0", borderRadius: 3, background: ROOM.woodBar,
-              boxShadow: "0 10px 16px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.18)" }} />
+            <ShelfBoard />
           </div>
         )}
       </div>

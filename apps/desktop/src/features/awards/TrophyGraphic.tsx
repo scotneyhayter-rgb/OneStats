@@ -8,45 +8,93 @@
  * vector placeholders. A faint "placeholder" ring marks outstanding artwork.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type TrophyBadge } from "../../lib/api";
 
-const MATERIAL: Record<string, { fill: string; edge: string }> = {
-  gold: { fill: "#d4af37", edge: "#a8841f" },
-  silver: { fill: "#c7ccd1", edge: "#9aa0a6" },
-  bronze: { fill: "#b08d57", edge: "#8a6d3f" },
-  timber: { fill: "#9c6b3f", edge: "#6f4a28" },
-  glass: { fill: "#bcd6e8", edge: "#8fb3cc" },
-  felt: { fill: "#8a1f2c", edge: "#5f1620" },
-  heritage: { fill: "#7a5a34", edge: "#523b22" },
-  modern: { fill: "#2f6f9f", edge: "#214f72" },
+// Each material is a 4-stop metallic ramp (light → mid → shade → deep) plus an edge stroke, so the
+// vector trophy reads as a cast/polished object rather than a flat shape.
+const MATERIAL: Record<string, { ramp: [string, string, string, string]; edge: string }> = {
+  gold: { ramp: ["#fff4cf", "#e8c86b", "#9c7518", "#6d4e08"], edge: "#7a5c12" },
+  silver: { ramp: ["#ffffff", "#d7dde2", "#9aa0a6", "#6c7177"], edge: "#7f868c" },
+  bronze: { ramp: ["#f0d3ad", "#c79a62", "#8a6137", "#5e4123"], edge: "#6e4e2c" },
+  timber: { ramp: ["#c89a6a", "#9c6b3f", "#6f4a28", "#4a301a"], edge: "#523a22" },
+  glass: { ramp: ["#eaf5ff", "#bcd9ef", "#7fa9c6", "#4d708a"], edge: "#6f93ad" },
+  felt: { ramp: ["#b23247", "#8a1f2c", "#5f1620", "#3e0e14"], edge: "#4e1118" },
+  heritage: { ramp: ["#b89468", "#7a5a34", "#523b22", "#352414"], edge: "#3d2b18" },
+  modern: { ramp: ["#6fb0d8", "#2f6f9f", "#214f72", "#143449"], edge: "#1d4260" },
 };
 
-function shapePath(shape: string) {
+// A standing trophy sits on a dark plinth; fabric/plate shapes do not.
+const STANDING = new Set(["cup", "shield", "figurine", "medal", "crystal"]);
+
+function shapeBody(shape: string, fill: string, edge: string, sheen: string, base: string) {
+  const sh = (d: string) => <path d={d} stroke={sheen} strokeWidth="2" fill="none" opacity="0.8"
+    strokeLinecap="round" />;
   switch (shape) {
     case "shield":
-      return <path d="M32 6 L54 14 V34 C54 48 44 56 32 60 C20 56 10 48 10 34 V14 Z" />;
+      return (
+        <g>
+          <path d="M16 9 L48 9 V31 C48 43 38 50 32 53 C26 50 16 43 16 31 Z" fill={fill} stroke={edge} />
+          <path d="M21 13 L43 13 V30 C43 40 36 46 32 48 C28 46 21 40 21 30 Z" fill="none" stroke={sheen}
+            opacity="0.35" />
+          {sh("M23 12 q-2 18 3 34")}
+        </g>
+      );
     case "figurine":
-      return <path d="M32 6 a5 5 0 1 1 -0.1 0 M32 14 L40 30 L36 48 H28 L24 30 Z M26 54 h12 v4 H26 Z" />;
+      return (
+        <g>
+          <circle cx="32" cy="11" r="4.5" fill={fill} stroke={edge} />
+          <path d="M32 16 L40 32 L35 46 H29 L24 32 Z" fill={fill} stroke={edge} />
+          <path d="M26 48 h12 l-2 5 h-8 Z" fill={base} /><rect x="23" y="53" width="18" height="4" rx="1" fill={base} />
+          {sh("M30 18 q-3 13 1 26")}
+        </g>
+      );
     case "medal":
-      return <g><path d="M24 6 h16 l-6 16 h-4 Z" /><circle cx="32" cy="40" r="18" /></g>;
+      return (
+        <g>
+          <path d="M26 8 L21 30 h8 Z" fill="#7f1f2c" /><path d="M38 8 L43 30 h-8 Z" fill="#12356a" />
+          <circle cx="32" cy="40" r="16" fill={fill} stroke={edge} />
+          <circle cx="32" cy="40" r="10.5" fill="none" stroke={sheen} opacity="0.45" />
+          {sh("M24 30 a16 16 0 0 0 -4 14")}
+        </g>
+      );
     case "plaque":
-      return <rect x="12" y="10" width="40" height="44" rx="3" />;
+      return (
+        <g>
+          <rect x="12" y="10" width="40" height="44" rx="3" fill={base} />
+          <rect x="16" y="14" width="32" height="36" rx="2" fill={fill} stroke={edge} />
+          {sh("M20 16 v32")}
+        </g>
+      );
     case "crystal":
-      return <path d="M20 10 H44 L50 54 H14 Z" />;
+      return (
+        <g>
+          <path d="M20 9 H44 L49 48 H15 Z" fill={fill} stroke={edge} opacity="0.92" />
+          <path d="M32 9 V48 M20 9 L26 48 M44 9 L38 48" stroke={sheen} opacity="0.4" fill="none" />
+          <rect x="18" y="50" width="28" height="5" rx="1" fill={base} />
+        </g>
+      );
     case "pennant":
-      return <path d="M12 10 H54 L24 26 L54 42 H12 Z" />;
+      return <g><path d="M12 10 H54 L24 26 L54 42 H12 Z" fill={fill} stroke={edge} />{sh("M15 13 V39")}</g>;
     case "flag":
-      return <path d="M14 8 v48 M14 10 h36 l-7 10 l7 10 H14 Z" />;
+      return (
+        <g>
+          <rect x="12" y="7" width="2.5" height="50" rx="1" fill={base} />
+          <path d="M14 10 h36 l-7 10 l7 10 H14 Z" fill={fill} stroke={edge} />
+        </g>
+      );
     case "banner":
-      return <path d="M14 8 h36 v38 l-18 -8 l-18 8 Z" />;
+      return <g><path d="M14 8 h36 v38 l-18 -8 l-18 8 Z" fill={fill} stroke={edge} />{sh("M19 10 v34")}</g>;
     case "cup":
     default:
       return (
         <g>
-          <path d="M20 10 h24 v10 a12 12 0 0 1 -24 0 Z" />
-          <path d="M20 14 h-6 a6 6 0 0 0 6 8 M44 14 h6 a6 6 0 0 1 -6 8" fill="none" strokeWidth="3" />
-          <rect x="29" y="30" width="6" height="12" /><rect x="22" y="42" width="20" height="5" rx="1" />
+          <path d="M22 12 h20 v9 a10 10 0 0 1 -20 0 Z" fill={fill} stroke={edge} />
+          <path d="M22 15 h-6 a6 6 0 0 0 6 8" fill="none" stroke={edge} strokeWidth="2.5" />
+          <path d="M42 15 h6 a6 6 0 0 1 -6 8" fill="none" stroke={edge} strokeWidth="2.5" />
+          <rect x="30" y="30" width="4" height="9" fill={fill} stroke={edge} />
+          <path d="M24 39 h16 l-3 6 H27 Z" fill={base} /><rect x="22" y="45" width="20" height="4" rx="1" fill={base} />
+          {sh("M26 13 q-2 10 1 17")}
         </g>
       );
   }
@@ -55,13 +103,34 @@ function shapePath(shape: string) {
 export function TrophyGraphic({ shape = "cup", material = "gold", size = 56, outstanding = false }:
   { shape?: string | null; material?: string | null; size?: number; outstanding?: boolean }) {
   const m = MATERIAL[material ?? "gold"] ?? MATERIAL.gold;
+  const uid = useId().replace(/:/g, "");
+  const grad = `g${uid}`, sheen = `s${uid}`, basegrad = `b${uid}`, shadow = `d${uid}`;
+  const s = shape ?? "cup";
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" role="img"
-      aria-label={`${shape ?? "cup"} trophy (representative placeholder)`}
-      style={{ fill: m.fill, stroke: m.edge }}>
+      aria-label={`${s} trophy (representative placeholder)`}>
+      <defs>
+        <linearGradient id={grad} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor={m.ramp[0]} /><stop offset="0.4" stopColor={m.ramp[1]} />
+          <stop offset="0.75" stopColor={m.ramp[2]} /><stop offset="1" stopColor={m.ramp[3]} />
+        </linearGradient>
+        <linearGradient id={sheen} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#fff" stopOpacity="0" /><stop offset="0.5" stopColor="#fff" stopOpacity="0.85" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={basegrad} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#3a2a18" /><stop offset="1" stopColor="#140c06" />
+        </linearGradient>
+        <filter id={shadow} x="-40%" y="-20%" width="180%" height="150%">
+          <feDropShadow dx="0" dy="1.2" stdDeviation="1.3" floodColor="#000" floodOpacity="0.5" />
+        </filter>
+      </defs>
       {outstanding && <circle cx="32" cy="32" r="31" fill="none" stroke={m.edge} strokeOpacity="0.25"
         strokeDasharray="3 3" />}
-      <g strokeWidth="1.5">{shapePath(shape ?? "cup")}</g>
+      <g strokeWidth="1.3" strokeLinejoin="round" filter={`url(#${shadow})`}>
+        {shapeBody(s, `url(#${grad})`, m.edge, `url(#${sheen})`,
+          STANDING.has(s) ? `url(#${basegrad})` : `url(#${grad})`)}
+      </g>
     </svg>
   );
 }
