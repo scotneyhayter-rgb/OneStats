@@ -819,6 +819,10 @@ function RenameModal({ w, def, onClose, onDone }:
 
 // --------------------------------------------------------------------------- Trophy detail (honour board)
 
+// Chronological key for an honour-board row: its presentation year, or the start year of the season label.
+const presChron = (p: AwardPresentation) =>
+  p.presentation_year ?? (p.season_label ? parseInt(p.season_label.slice(0, 4), 10) || 0 : 0);
+
 function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, canHeritage, canDesign, onAddWinner, onClose }:
   { w: string; definitionId: string; canRecord: boolean; canApprove: boolean; canEdit: boolean;
     canHeritage: boolean; canDesign: boolean; onAddWinner: (id: string) => void; onClose: () => void }) {
@@ -956,7 +960,7 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
                 <tr><th className="py-1"></th><th>Year</th><th>Award name</th><th>Recipient(s)</th><th>Status</th>{canEdit && <th></th>}</tr>
               </thead>
               <tbody>
-                {def.presentations.map((p) => (
+                {[...def.presentations].sort((a, b) => presChron(a) - presChron(b)).map((p) => (
                   <tr key={p.id} className="border-t border-border">
                     <td className="py-1"><WinTrophy w={w} trophy={p.trophy} size={26} /></td>
                     <td className="py-1">{p.presentation_year ?? p.season_label ?? "—"}</td>
