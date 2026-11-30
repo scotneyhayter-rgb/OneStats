@@ -8,7 +8,7 @@
  * recipients / dates / versions are explicit, and when the historically applicable version is uncertain the
  * form requires a choice rather than guessing (Admin §7).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
@@ -62,6 +62,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
   const canDefine = can(user, current, "award.define");
   const canRecord = can(user, current, "award.record");
   const canApprove = can(user, current, "award.approve");
+  const canDesign = can(user, current, "trophy.design.manage");
 
   const [trophies, setTrophies] = useState<CabinetTrophy[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -154,9 +155,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
               <button key={t.id} onClick={() => setDetailId(t.id)}
                 className="rounded-lg border border-border bg-surface p-3 text-left transition hover:border-brand">
                 <div className="flex items-start gap-3">
-                  <TrophyGraphic shape={t.design?.asset?.shape ?? t.design?.svg_key?.split(":")[0] ?? "cup"}
-                    material={t.design?.asset?.material ?? t.design?.svg_key?.split(":")[1] ?? "gold"}
-                    size={44} outstanding={t.design?.asset?.is_artwork_outstanding ?? true} />
+                  <TrophyThumb w={w} t={t} size={44} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-medium">{t.current_name ?? t.code}</span>
@@ -205,7 +204,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
       )}
       {exportOpen && <PublicExportModal w={w} organisationId={organisationId} onClose={() => setExportOpen(false)} />}
       {manageOpen && (
-        <ManageAwardsModal w={w} organisationId={organisationId}
+        <ManageAwardsModal w={w} organisationId={organisationId} canDesign={canDesign}
           onClose={() => { setManageOpen(false); load(); }} />
       )}
       {addOpen && (
@@ -225,8 +224,81 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
 
 // --------------------------------------------------------------------------- Manage Awards
 
-function ManageAwardsModal({ w, organisationId, onClose }:
-  { w: string; organisationId: string; onClose: () => void }) {
+/** Cabinet thumbnail: the award's real photograph when one is uploaded, else the SVG placeholder. */
+function TrophyThumb({ w, t, size }: { w: string; t: CabinetTrophy; size: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    if (t.has_photo) {
+      api.awardsTrophyPhotoUrl(w, t.id).then((u) => {
+        if (!active) { if (u) URL.revokeObjectURL(u); return; }
+        created = u; setUrl(u);
+      }).catch(() => {});
+    } else {
+      setUrl(null);
+    }
+    return () => { active = false; if (created) URL.revokeObjectURL(created); };
+  }, [w, t.id, t.has_photo]);
+  if (t.has_photo && url) {
+    return <img src={url} alt="" className="rounded object-cover shrink-0"
+      style={{ width: size, height: size }} />;
+  }
+  return <TrophyGraphic shape={t.design?.asset?.shape ?? t.design?.svg_key?.split(":")[0] ?? "cup"}
+    material={t.design?.asset?.material ?? t.design?.svg_key?.split(":")[1] ?? "gold"}
+    size={size} outstanding={t.design?.asset?.is_artwork_outstanding ?? true} />;
+}
+
+/** Per-award photo control in Manage Awards: upload / replace / remove a real trophy photograph. */
+function AwardPhotoControl({ w, definitionId, hasPhoto, canDesign, onChanged }:
+  { w: string; definitionId: string; hasPhoto: boolean; canDesign: boolean; onChanged: () => void }) {
+  const toast = useToast();
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    if (hasPhoto) {
+      api.awardsTrophyPhotoUrl(w, definitionId).then((u) => {
+        if (!active) { if (u) URL.revokeObjectURL(u); return; }
+        created = u; setUrl(u);
+      }).catch(() => {});
+    } else {
+      setUrl(null);
+    }
+    return () => { active = false; if (created) URL.revokeObjectURL(created); };
+  }, [w, definitionId, hasPhoto]);
+  const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try { await api.awardsUploadTrophyPhoto(w, definitionId, file); toast.success("Photo uploaded"); onChanged(); }
+    catch (err) { toast.error(msg(err)); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try { await api.awardsClearTrophyPhoto(w, definitionId); toast.success("Photo removed"); onChanged(); }
+    catch (err) { toast.error(msg(err)); } finally { setBusy(false); }
+  };
+  if (!canDesign) {
+    return hasPhoto && url ? <img src={url} alt="" className="h-8 w-8 rounded object-cover" /> : null;
+  }
+  return (
+    <div className="flex items-center gap-1">
+      {hasPhoto && url && <img src={url} alt="" className="h-8 w-8 rounded object-cover" />}
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
+      <Button variant="ghost" disabled={busy} onClick={() => inputRef.current?.click()}>
+        {hasPhoto ? "Replace photo" : "Add photo"}
+      </Button>
+      {hasPhoto && <Button variant="ghost" disabled={busy} onClick={remove}>Remove</Button>}
+    </div>
+  );
+}
+
+function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
+  { w: string; organisationId: string; canDesign: boolean; onClose: () => void }) {
   const toast = useToast();
   const [defs, setDefs] = useState<AwardDefinition[]>([]);
   const [name, setName] = useState("");
@@ -309,7 +381,9 @@ function ManageAwardsModal({ w, organisationId, onClose }:
                 )}
                 {d.status === "retired" && <Badge variant="muted" className="ml-2">Retired</Badge>}
               </div>
-              <div className="flex gap-1">
+              <div className="flex items-center gap-1">
+                <AwardPhotoControl w={w} definitionId={d.id} hasPhoto={!!d.photo_media_asset_id}
+                  canDesign={canDesign} onChanged={load} />
                 <Button variant="ghost" onClick={() => setRenaming(d)}>Rename</Button>
                 {d.status !== "retired" && (
                   <Button variant="ghost" onClick={() => setRetiring(d)}>Retire</Button>

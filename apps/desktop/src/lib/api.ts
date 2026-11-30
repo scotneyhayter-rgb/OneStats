@@ -1531,6 +1531,7 @@ export interface AwardDefinition {
   retired_season: string | null;
   notes: string | null;
   current_name: string | null;
+  photo_media_asset_id?: string | null;
   versions: AwardVersion[];
 }
 export interface AwardRecipient {
@@ -1587,6 +1588,7 @@ export interface CabinetTrophy {
   organisation_name?: string | null;
   is_predecessor?: boolean;
   design?: ResolvedDesign;
+  has_photo?: boolean;
   award_kind: string;
   statistical_classification: string | null;
   status: string;
@@ -2471,6 +2473,28 @@ export const api = {
     request<AwardVersion>(`/api/v1/workspaces/${w}/awards/versions/${versionId}`, { method: "PATCH", body }),
   awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsTrophyPhotoUrl: async (w: string, definitionId: string): Promise<string | null> => {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`, { headers });
+    if (!resp.ok) return null;
+    return URL.createObjectURL(await resp.blob());
+  },
+  awardsUploadTrophyPhoto: async (w: string, definitionId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; has_photo: boolean; media_asset_id: string }>;
+  },
+  awardsClearTrophyPhoto: (w: string, definitionId: string) =>
+    request<{ ok: boolean; has_photo: boolean }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`, { method: "DELETE" }),
   awardsCalculateCandidates: (w: string, definitionId: string, body: Record<string, unknown>) =>
     request<{ report: string | null; report_title?: string; metric: string | null; official: boolean;
               candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[];

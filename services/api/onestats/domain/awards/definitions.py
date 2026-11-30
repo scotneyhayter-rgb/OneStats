@@ -148,6 +148,31 @@ def update_definition(conn: Connection, workspace_id: UUID, actor: str, definiti
     return get_definition(conn, definition_id)
 
 
+def set_photo(conn: Connection, workspace_id: UUID, actor: str, definition_id: UUID,
+              media_asset_id: UUID) -> dict[str, Any]:
+    """Attach an uploaded photograph (a ``media_asset``) to the award so the cabinet shows the real
+    trophy in place of the placeholder (Master §6.8). Replacing an existing photo just repoints the
+    column — the previous media asset is preserved in the media archive, never deleted here."""
+    if get_definition(conn, definition_id) is None:
+        raise ValueError("definition_not_found")
+    conn.execute(text("UPDATE award_definition SET photo_media_asset_id=:a, updated_at=now() WHERE id=:id"),
+                 {"a": media_asset_id, "id": definition_id})
+    audit.write_audit(conn, workspace_id, actor, "awards.photo_set", entity="award_definition",
+                      entity_id=str(definition_id), after={"media_asset_id": str(media_asset_id)})
+    return get_definition(conn, definition_id)
+
+
+def clear_photo(conn: Connection, workspace_id: UUID, actor: str, definition_id: UUID) -> dict[str, Any]:
+    """Remove the award's photograph (revert to the placeholder). The media asset itself is left intact."""
+    if get_definition(conn, definition_id) is None:
+        raise ValueError("definition_not_found")
+    conn.execute(text("UPDATE award_definition SET photo_media_asset_id=NULL, updated_at=now() WHERE id=:id"),
+                 {"id": definition_id})
+    audit.write_audit(conn, workspace_id, actor, "awards.photo_cleared", entity="award_definition",
+                      entity_id=str(definition_id))
+    return get_definition(conn, definition_id)
+
+
 # --------------------------------------------------------------------------- versions
 
 def add_version(conn: Connection, workspace_id: UUID, actor: str, definition_id: UUID, *,

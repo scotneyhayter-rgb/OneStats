@@ -652,3 +652,29 @@ def test_workspace_isolation(conn):
     wid_b = _ws(conn, "AW WS B")                                 # switches the RLS GUC to B
     assert definitions.list_definitions(conn, wid_b) == []       # cannot see A's award
     assert definitions.get_definition(conn, d["id"]) is None
+
+
+def test_trophy_photo_set_clear_surfaces_in_cabinet(conn):
+    """A real photograph attached to an award surfaces as ``has_photo`` in the cabinet and reverts to the
+    placeholder when cleared — the media asset itself is never destroyed (Master §6.8)."""
+    wid = _ws(conn, "AW PHOTO")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Robinson Medal")
+    did = d["id"]
+    # A media asset standing in for an uploaded photograph (no file IO in the unit test).
+    aid = conn.execute(text(
+        "INSERT INTO media_asset(workspace_id, storage_provider, storage_locator, content_type, kind, "
+        "created_by) VALUES (:w,'internal','trophy/x.png','image/png','trophy_photo',:by) RETURNING id"),
+        {"w": wid, "by": ACTOR}).scalar_one()
+    # Before: cabinet reports no photo.
+    assert any(t["id"] == did and t["has_photo"] is False
+               for t in cabinet.organisation_cabinet(conn, wid, oid))
+    # Attach the photograph.
+    definitions.set_photo(conn, wid, ACTOR, UUID(did), aid)
+    assert any(t["id"] == did and t["has_photo"] is True
+               for t in cabinet.organisation_cabinet(conn, wid, oid))
+    assert definitions.get_definition(conn, UUID(did))["photo_media_asset_id"] == str(aid)
+    # Clear → back to placeholder; the media asset still exists.
+    definitions.clear_photo(conn, wid, ACTOR, UUID(did))
+    assert definitions.get_definition(conn, UUID(did))["photo_media_asset_id"] is None
+    assert conn.execute(text("SELECT 1 FROM media_asset WHERE id=:a"), {"a": aid}).scalar_one() == 1

@@ -10,7 +10,8 @@ from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from onestats.api.deps import RequestContext, SettingsDep, require_permission
@@ -29,6 +30,8 @@ from onestats.domain.awards import (
     presentations,
     publish,
 )
+from onestats.domain.media import assets as media_assets
+from onestats.domain.media import providers as media_providers
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/awards", tags=["awards"])
 
@@ -312,6 +315,82 @@ def get_definition(workspace_id: UUID, definition_id: UUID, settings: SettingsDe
     if d is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "definition_not_found")
     return d
+
+
+def _serve_asset(settings, workspace_id: UUID, asset: dict[str, Any]):
+    """Stream a media asset's original bytes, handling the internal and S3 providers (mirrors the Media
+    Archive's own serving so viewers never need the media.manage permission for a public trophy photo)."""
+    locator = asset.get("storage_locator")
+    sp = asset.get("storage_provider")
+    if not locator:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no_photo")
+    if sp == "internal":
+        path = media_providers.internal_provider().path(settings, workspace_id, locator)
+        if path is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no_photo")
+        return FileResponse(str(path))
+    if sp == "s3":
+        try:
+            raw = media_providers.get_provider("s3").get(settings, workspace_id, locator)
+        except media_providers.ProviderUnavailable as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable") from exc
+        except media_providers.MediaStorageError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no_photo") from exc
+        return Response(content=raw, media_type=asset.get("content_type") or "image/png")
+    raise HTTPException(status.HTTP_409_CONFLICT, "unsupported_provider")
+
+
+@router.post("/definitions/{definition_id}/photo", status_code=status.HTTP_201_CREATED)
+async def upload_trophy_photo(workspace_id: UUID, definition_id: UUID, settings: SettingsDep,
+                              ctx: DesignCtx, file: UploadFile) -> dict[str, Any]:
+    """Upload a real photograph of the award/trophy. Stored via the media system and shown in the Trophy
+    Cabinet in place of the SVG placeholder (Master §6.8 — real photographs over placeholders)."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty_file")
+    if not (file.content_type or "").lower().startswith("image/"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "not_an_image")
+    if len(raw) > settings.max_media_bytes:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file_too_large")
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            asset = media_assets.create_internal_asset(
+                conn, settings, workspace_id, str(ctx.user["id"]), raw=raw,
+                content_type=file.content_type or "image/png",
+                original_filename=file.filename, kind="trophy_photo")
+            definitions.set_photo(conn, workspace_id, str(ctx.user["id"]), definition_id, asset["id"])
+        except ValueError as exc:
+            raise _err(exc) from exc
+    return {"ok": True, "has_photo": True, "media_asset_id": str(asset["id"])}
+
+
+@router.delete("/definitions/{definition_id}/photo")
+def clear_trophy_photo(workspace_id: UUID, definition_id: UUID, settings: SettingsDep,
+                       ctx: DesignCtx) -> dict[str, Any]:
+    """Remove the award's photograph (revert to the placeholder). The media asset is left intact."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            definitions.clear_photo(conn, workspace_id, str(ctx.user["id"]), definition_id)
+        except ValueError as exc:
+            raise _err(exc) from exc
+    return {"ok": True, "has_photo": False}
+
+
+@router.get("/definitions/{definition_id}/photo")
+def get_trophy_photo(workspace_id: UUID, definition_id: UUID, settings: SettingsDep, ctx: ViewCtx):
+    """Serve the award's photograph to any viewer with ``award.view`` so the cabinet can render it.
+    404 when no photo is set."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        d = definitions.get_definition(conn, definition_id)
+        if d is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "definition_not_found")
+        aid = d.get("photo_media_asset_id")
+        if not aid:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no_photo")
+        asset = media_assets.get_asset(conn, UUID(aid))
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no_photo")
+    return _serve_asset(settings, workspace_id, asset)
 
 
 @router.get("/definitions/{definition_id}/applicable-version")
