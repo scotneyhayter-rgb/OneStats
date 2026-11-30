@@ -2598,8 +2598,11 @@ export const api = {
   awardsClearTrophyPhoto: (w: string, definitionId: string) =>
     request<{ ok: boolean; has_photo: boolean }>(
       `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`, { method: "DELETE" }),
+  awardsSeasons: (w: string, definitionId: string) =>
+    request<{ seasons: string[] }>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/seasons`),
   awardsCalculateCandidates: (w: string, definitionId: string, body: Record<string, unknown>) =>
     request<{ report: string | null; report_title?: string; metric: string | null; official: boolean;
+              season_scoped?: boolean; season_label?: string | null;
               candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[];
               message?: string; note?: string }>(
       `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-candidates`, { method: "POST", body }),

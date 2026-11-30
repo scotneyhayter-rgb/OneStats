@@ -50,9 +50,14 @@ def calculate_candidates(conn: Connection, workspace_id: UUID, award_definition_
         return {"award_definition_id": str(award_definition_id), "report": None, "official": False,
                 "candidates": [], "message": "Linked report not found."}
     filters: dict[str, Any] = dict(sr.get("config") or {})
+    # Scope the ranking to the chosen season — the engine honours a ``season_label`` filter, so without
+    # this the report ranks every season's data together (a career ranking, not the season's winner).
+    if season_label:
+        filters["season_label"] = season_label
     if extra_filters:
         filters.update({k: v for k, v in extra_filters.items() if v is not None})
     filters["workspace_id"] = workspace_id          # the engine scopes every query by this
+    season_scoped = catalogue.report_supports_season(sr["report"])
     data = catalogue.report_rows(conn, workspace_id, sr["report"], filters)
     rows = data.get("rows", [])
     metric = None
@@ -69,11 +74,15 @@ def calculate_candidates(conn: Connection, workspace_id: UUID, award_definition_
             "value": row.get(metric) if metric else None,
             "qualified": row.get("qualified", True),
         })
+    note = ("Suggested candidates computed from verified data — NOT official winners. An administrator "
+            "must confirm a recipient (Master §6/§14).")
+    if season_label and not season_scoped:
+        note = ("This report is not season-scoped, so the result is NOT limited to this season — link a "
+                "season-aware report before confirming a season winner. " + note)
     return {"award_definition_id": str(award_definition_id), "report": sr["report"],
             "report_title": data.get("title"), "metric": metric, "official": False,
-            "candidates": candidates, "season_label": season_label, "presentation_year": presentation_year,
-            "note": "Suggested candidates computed from verified data — NOT official winners. An "
-                    "administrator must confirm a recipient (Master §6/§14)."}
+            "season_scoped": season_scoped, "candidates": candidates, "season_label": season_label,
+            "presentation_year": presentation_year, "note": note}
 
 
 def confirm_candidate(conn: Connection, workspace_id: UUID, actor: str, award_definition_id: UUID, *,
@@ -146,6 +155,18 @@ def _recorded_seasons(conn: Connection, workspace_id: UUID,
         if r["name"]:
             out[r["season_label"]].append(r["name"])
     return out
+
+
+def award_seasons(conn: Connection, workspace_id: UUID, award_definition_id: UUID) -> list[str]:
+    """Season labels selectable for this award's winner calculation — the workspace's seasons within the
+    award's effective range, newest first, so the admin picks a real season rather than typing one."""
+    d = definitions.get_definition(conn, award_definition_id)
+    if d is None:
+        raise ValueError("definition_not_found")
+    cur = definitions.current_version(d.get("versions", [])) or {}
+    labels = _seasons_in_range(conn, workspace_id, cur.get("effective_from_season"),
+                               cur.get("effective_to_season"))
+    return list(reversed(labels))
 
 
 def calculate_all_seasons(conn: Connection, workspace_id: UUID, award_definition_id: UUID, *,

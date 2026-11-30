@@ -825,6 +825,7 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
   const toast = useToast();
   const [def, setDef] = useState<Awaited<ReturnType<typeof api.awardsDefinition>> | null>(null);
   const [season, setSeason] = useState("");
+  const [seasons, setSeasons] = useState<string[]>([]);
   const [cands, setCands] = useState<Awaited<ReturnType<typeof api.awardsCalculateCandidates>> | null>(null);
   const [calcBusy, setCalcBusy] = useState(false);
   const [editing, setEditing] = useState<AwardPresentation | null>(null);
@@ -834,6 +835,17 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
     api.awardsDefinition(w, definitionId).then(setDef).catch((e) => toast.error(msg(e)));
   }, [w, definitionId]);
   useEffect(reload, [reload]);
+
+  // Seasons the winner can be calculated for (within the award's range), newest first — so a season is
+  // picked from a list and the calculation is scoped to exactly that season.
+  const statistical = def?.award_kind === "statistical" || def?.award_kind === "hybrid";
+  useEffect(() => {
+    if (!statistical) return;
+    api.awardsSeasons(w, definitionId).then((r) => {
+      setSeasons(r.seasons);
+      setSeason((s) => s || r.seasons[0] || "");
+    }).catch(() => setSeasons([]));
+  }, [statistical, w, definitionId]);
 
   const calculate = async () => {
     setCalcBusy(true);
@@ -871,13 +883,24 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
 
           {canRecord && (def.award_kind === "statistical" || def.award_kind === "hybrid") && (
             <div className="rounded-lg border border-border p-3 space-y-2">
-              <p className="text-sm font-medium">Calculate winner from a linked report</p>
+              <p className="text-sm font-medium">Calculate winner for a season</p>
               <div className="flex gap-2">
-                <Input placeholder="Season (optional)" value={season} onChange={(e) => setSeason(e.target.value)} />
-                <Button variant="outline" disabled={calcBusy} onClick={calculate}>Calculate</Button>
+                <Select value={season} onChange={(e) => setSeason(e.target.value)} className="flex-1">
+                  {seasons.length === 0 && <option value="">No seasons in this award's range</option>}
+                  {seasons.map((s) => <option key={s} value={s}>{s}</option>)}
+                </Select>
+                <Button variant="outline" disabled={calcBusy || !season} onClick={calculate}>Calculate</Button>
               </div>
               {cands && (
                 <div className="space-y-1">
+                  {cands.season_label && (
+                    <p className="text-xs font-medium">Top candidates for {cands.season_label}</p>
+                  )}
+                  {cands.season_scoped === false && (
+                    <p className="text-xs text-warning">This linked report isn't season-scoped, so the
+                      result isn't limited to {cands.season_label ?? "the chosen season"} — link a
+                      season-aware report before confirming.</p>
+                  )}
                   {cands.message && <p className="text-xs text-warning">{cands.message}</p>}
                   {cands.note && <p className="text-[11px] text-muted-foreground">{cands.note}</p>}
                   {cands.candidates.map((c) => (

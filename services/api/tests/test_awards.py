@@ -495,6 +495,20 @@ def test_calculate_candidates_never_official(conn):
     r1 = candidates.calculate_candidates(conn, wid, UUID(d["id"]), season_label="2023")
     assert r1["official"] is False and r1["report"] == "batting"
     assert "not official" in r1["note"].lower()
+    # A season-aware report reports it is season-scoped, so the UI knows the result is limited to a season.
+    assert r1["season_scoped"] is True
+
+
+def test_award_seasons_for_calculation(conn):
+    """The season picker lists the workspace's seasons within the award's effective range, newest first."""
+    wid = _ws(conn, "AW SEASON LIST")
+    oid = _org(conn, wid)
+    cid = competitions.create_competition(conn, wid, ACTOR, name="District League")
+    for label in ("2021-22", "2022-23", "2023-24"):
+        competitions.create_season(conn, wid, ACTOR, cid, label=label)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Batting Average",
+                                      award_kind="statistical", effective_from_season="2022-23")
+    assert candidates.award_seasons(conn, wid, UUID(d["id"])) == ["2023-24", "2022-23"]
 
 
 def test_calculate_all_seasons_and_batch_confirm(conn):
