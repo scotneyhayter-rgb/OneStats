@@ -1570,6 +1570,7 @@ export interface AwardPresentation {
   public_visible: boolean;
   notes: string | null;
   recipients: AwardRecipient[];
+  trophy?: TrophyBadge;
 }
 export interface TrophyGraphicAsset {
   id?: string;
@@ -1612,6 +1613,13 @@ export interface CabinetTrophy {
     recipients: (string | null)[];
   } | null;
 }
+export interface TrophyBadge {
+  has_image: boolean;
+  asset_id: string | null;
+  shape: string | null;
+  material: string | null;
+  outstanding: boolean;
+}
 export interface PersonCabinetEntry {
   presentation_id: string;
   award_definition_id: string;
@@ -1628,6 +1636,7 @@ export interface PersonCabinetEntry {
   citation: string | null;
   role: string;
   joint_with: (string | null)[];
+  trophy?: TrophyBadge;
 }
 export interface PersonCabinet {
   total: number;

@@ -24,7 +24,7 @@ import {
 import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
 import { useWorkspace } from "../../lib/workspace-context";
-import { TrophyGraphic } from "./TrophyGraphic";
+import { TrophyGraphic, WinTrophy } from "./TrophyGraphic";
 
 const KINDS = [
   ["non_statistical", "Non-statistical"], ["statistical", "Statistical"],
@@ -817,11 +817,12 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
           ) : (
             <table className="w-full text-sm">
               <thead className="text-left text-muted">
-                <tr><th className="py-1">Year</th><th>Award name</th><th>Recipient(s)</th><th>Status</th>{canEdit && <th></th>}</tr>
+                <tr><th className="py-1"></th><th>Year</th><th>Award name</th><th>Recipient(s)</th><th>Status</th>{canEdit && <th></th>}</tr>
               </thead>
               <tbody>
                 {def.presentations.map((p) => (
                   <tr key={p.id} className="border-t border-border">
+                    <td className="py-1"><WinTrophy w={w} trophy={p.trophy} size={26} /></td>
                     <td className="py-1">{p.presentation_year ?? p.season_label ?? "—"}</td>
                     <td>{p.version_name ?? def.current_name}</td>
                     <td>

@@ -8,6 +8,9 @@
  * vector placeholders. A faint "placeholder" ring marks outstanding artwork.
  */
 
+import { useEffect, useState } from "react";
+import { api, type TrophyBadge } from "../../lib/api";
+
 const MATERIAL: Record<string, { fill: string; edge: string }> = {
   gold: { fill: "#d4af37", edge: "#a8841f" },
   silver: { fill: "#c7ccd1", edge: "#9aa0a6" },
@@ -61,4 +64,34 @@ export function TrophyGraphic({ shape = "cup", material = "gold", size = 56, out
       <g strokeWidth="1.5">{shapePath(shape ?? "cup")}</g>
     </svg>
   );
+}
+
+/**
+ * WinTrophy — one win's trophy: the resolved per-period photograph when one exists, otherwise the
+ * placeholder shape. Used in the player cabinet and the honour board so each individual win shows its
+ * own era's trophy.
+ */
+export function WinTrophy({ w, trophy, size = 40 }:
+  { w: string; trophy?: TrophyBadge | null; size?: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const assetId = trophy?.has_image ? trophy.asset_id : null;
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    if (assetId) {
+      api.awardsDesignAssetImageUrl(w, assetId).then((u) => {
+        if (!active) { if (u) URL.revokeObjectURL(u); return; }
+        created = u; setUrl(u);
+      }).catch(() => {});
+    } else {
+      setUrl(null);
+    }
+    return () => { active = false; if (created) URL.revokeObjectURL(created); };
+  }, [w, assetId]);
+  if (assetId && url) {
+    return <img src={url} alt="" className="shrink-0 rounded object-cover"
+      style={{ width: size, height: size }} />;
+  }
+  return <TrophyGraphic shape={trophy?.shape ?? "cup"} material={trophy?.material ?? "gold"}
+    size={size} outstanding={trophy?.outstanding ?? true} />;
 }

@@ -749,3 +749,12 @@ def test_per_period_trophy_style(conn):
     designs.remove_assignment(conn, wid, ACTOR, did, UUID(p2["id"]))
     assert {x["period"]["name"]: x["has_image"]
             for x in designs.period_designs(conn, wid, oid, did)}["1901-1920"] is False
+    # Each individual win resolves its own era's trophy on the honour board / player cabinet.
+    person = people.create_person(conn, wid, ACTOR, display_name="Old Timer")
+    presentations.create_presentation(conn, wid, ACTOR, organisation_id=oid, award_definition_id=did,
+                                      presentation_year=1875, date_precision="year",
+                                      recipients=[{"person_id": person}])
+    row = cabinet.trophy_detail(conn, wid, did)["presentations"][0]
+    assert row["trophy"]["has_image"] is True and row["trophy"]["asset_id"] == a1
+    pcab = cabinet.person_cabinet(conn, wid, person)
+    assert pcab["presentations"][0]["trophy"]["asset_id"] == a1
