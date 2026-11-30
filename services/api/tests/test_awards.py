@@ -511,6 +511,19 @@ def test_award_seasons_for_calculation(conn):
     assert candidates.award_seasons(conn, wid, UUID(d["id"])) == ["2023-24", "2022-23"]
 
 
+def test_report_args_replays_saved_config(conn):
+    """A saved report's config is replayed like the report screen: engine kwargs (min_runs) are routed out
+    of the scope filters, and scoping to a season drops any saved season_id that would otherwise contradict
+    the chosen season and return zero rows."""
+    filters, kw = candidates._report_args(
+        {"season_id": "stale-uuid", "season_label": "2024/25", "organisation_id": "org-1", "min_runs": 200},
+        "2025/26")
+    assert filters["season_label"] == "2025/26"          # chosen season wins
+    assert "season_id" not in filters                    # stale season dropped (was the zero-rows cause)
+    assert filters["organisation_id"] == "org-1"         # scope filters preserved
+    assert kw == {"min_runs": 200}                       # qualification routed to the engine as a kwarg
+
+
 def test_calculate_all_seasons_and_batch_confirm(conn):
     """Calculate every season in one pass, confirm several at once, and never re-record a season."""
     from onestats.domain.stats import saved_reports

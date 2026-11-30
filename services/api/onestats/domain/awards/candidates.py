@@ -19,6 +19,27 @@ from sqlalchemy.engine import Connection
 from onestats.domain.awards import definitions, presentations
 from onestats.reports import catalogue
 
+# Saved-report config keys that the engine takes as keyword arguments (not scope filters). The report
+# screen passes these as kwargs to report_rows; the award calc must too, or qualification/ordering is lost.
+_REPORT_KWARGS = ("order_by", "min_runs", "min_wickets", "min_eligible", "min_innings",
+                  "over_length", "month", "day")
+
+
+def _report_args(config: dict[str, Any] | None, season_label: str | None,
+                 extra_filters: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split a saved report's config into (scope filters, engine kwargs) exactly as the report screen does.
+    When scoping to a season, set ``season_label`` and drop any saved ``season_id``/``season_year`` so the
+    chosen season isn't contradicted by the one baked into the saved report (which returns zero rows)."""
+    cfg = dict(config or {})
+    kw = {k: cfg.pop(k) for k in _REPORT_KWARGS if cfg.get(k) is not None}
+    if season_label:
+        cfg["season_label"] = season_label
+        cfg.pop("season_id", None)
+        cfg.pop("season_year", None)
+    if extra_filters:
+        cfg.update({k: v for k, v in extra_filters.items() if v is not None})
+    return cfg, kw
+
 
 def _linked_report_id(conn: Connection, definition: dict[str, Any]) -> str | None:
     cur = definitions.current_version(definition.get("versions", []))
@@ -49,16 +70,12 @@ def calculate_candidates(conn: Connection, workspace_id: UUID, award_definition_
     if sr is None:
         return {"award_definition_id": str(award_definition_id), "report": None, "official": False,
                 "candidates": [], "message": "Linked report not found."}
-    filters: dict[str, Any] = dict(sr.get("config") or {})
-    # Scope the ranking to the chosen season — the engine honours a ``season_label`` filter, so without
-    # this the report ranks every season's data together (a career ranking, not the season's winner).
-    if season_label:
-        filters["season_label"] = season_label
-    if extra_filters:
-        filters.update({k: v for k, v in extra_filters.items() if v is not None})
+    # Replay the saved report exactly as the report screen does: scope filters vs engine kwargs, and a clean
+    # season override (drops any saved season_id that would otherwise contradict the chosen season).
+    filters, kw = _report_args(sr.get("config"), season_label, extra_filters)
     filters["workspace_id"] = workspace_id          # the engine scopes every query by this
     season_scoped = catalogue.report_supports_season(sr["report"])
-    data = catalogue.report_rows(conn, workspace_id, sr["report"], filters)
+    data = catalogue.report_rows(conn, workspace_id, sr["report"], filters, **kw)
     rows = data.get("rows", [])
     metric = None
     for c in data.get("columns", []):
