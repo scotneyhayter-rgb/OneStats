@@ -162,9 +162,60 @@ def assign_design(conn: Connection, workspace_id: UUID, actor: str, *, award_def
     return {"award_definition_id": str(award_definition_id), "trophy_graphic_asset_id": str(trophy_graphic_asset_id)}
 
 
+def create_photo_asset(conn: Connection, workspace_id: UUID, actor: str, *, organisation_id: UUID,
+                       award_category: str, media_asset_id: UUID, label: str,
+                       design_period_id: UUID | None = None) -> dict[str, Any]:
+    """Register an uploaded photograph as a trophy graphic asset (authenticity 'photograph' — the
+    highest-precedence real image, never a placeholder). Master §6.8."""
+    aid = conn.execute(
+        text("INSERT INTO trophy_graphic_asset(workspace_id, organisation_id, award_category, "
+             "design_period_id, asset_kind, media_asset_id, label, is_artwork_outstanding, created_by) "
+             "VALUES (:w,:o,:c,:p,'photograph',:m,:l,false,:by) RETURNING id"),
+        {"w": workspace_id, "o": organisation_id, "c": award_category or "custom", "p": design_period_id,
+         "m": media_asset_id, "l": label or "Trophy photograph", "by": actor}).scalar_one()
+    audit.write_audit(conn, workspace_id, actor, "awards.trophy_photo_added", entity="trophy_graphic_asset",
+                      entity_id=str(aid), after={"media_asset_id": str(media_asset_id)})
+    return _asset(conn, aid)
+
+
+def period_designs(conn: Connection, workspace_id: UUID, organisation_id: UUID,
+                   award_definition_id: UUID) -> list[dict[str, Any]]:
+    """Each of the organisation's design periods with the award's assigned graphic for it (if any).
+    Drives the per-period trophy-style editor: a real photograph per era shows an ``image`` flag."""
+    periods = design_periods.list_periods(conn, workspace_id, organisation_id)
+    out: list[dict[str, Any]] = []
+    for p in periods:
+        row = conn.execute(
+            text("SELECT a.* FROM award_design_assignment ag JOIN trophy_graphic_asset a "
+                 "ON a.id = ag.trophy_graphic_asset_id WHERE ag.workspace_id=:w "
+                 "AND ag.award_definition_id=:d AND ag.design_period_id=:p"),
+            {"w": workspace_id, "d": award_definition_id, "p": p["id"]}).mappings().first()
+        asset = _s(dict(row)) if row else None
+        out.append({"period": p, "asset": asset,
+                    "has_image": bool(asset and asset.get("asset_kind") == "photograph"
+                                      and asset.get("media_asset_id"))})
+    return out
+
+
+def remove_assignment(conn: Connection, workspace_id: UUID, actor: str, award_definition_id: UUID,
+                      design_period_id: UUID | None) -> None:
+    """Remove the award's design assignment for a period (reverts that era to the placeholder)."""
+    conn.execute(
+        text("DELETE FROM award_design_assignment WHERE workspace_id=:w AND award_definition_id=:d "
+             "AND design_period_id IS NOT DISTINCT FROM :p"),
+        {"w": workspace_id, "d": award_definition_id, "p": design_period_id})
+    audit.write_audit(conn, workspace_id, actor, "awards.design_unassigned", entity="award_definition",
+                      entity_id=str(award_definition_id), after={"design_period_id": str(design_period_id) if design_period_id else None})
+
+
 def _asset(conn: Connection, asset_id: Any) -> dict[str, Any] | None:
     r = conn.execute(text("SELECT * FROM trophy_graphic_asset WHERE id=:id"), {"id": asset_id}).mappings().first()
     return _s(dict(r)) if r else None
+
+
+def get_asset(conn: Connection, asset_id: Any) -> dict[str, Any] | None:
+    """Public accessor for a trophy graphic asset (used to serve its uploaded image)."""
+    return _asset(conn, asset_id)
 
 
 def resolve_design(conn: Connection, workspace_id: UUID, organisation_id: UUID, *,

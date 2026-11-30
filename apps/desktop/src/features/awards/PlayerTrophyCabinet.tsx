@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "../../components/ui/badge";
 import { api, ApiError, type PersonCabinet } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace-context";
+import { WinTrophy } from "./TrophyGraphic";
 
 const KIND_LABEL: Record<string, string> = {
   statistical: "Statistical", non_statistical: "Award", hybrid: "Hybrid", service: "Service",
@@ -54,21 +55,24 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
         {cab.presentations.map((p) => (
-          <div key={p.presentation_id} className="rounded-lg border border-border bg-surface p-3">
-            <div className="flex items-start justify-between gap-2">
-              <span className="font-medium">{p.award_name ?? p.current_name}</span>
-              <Badge variant={p.verification_status === "verified" ? "success" : "muted"}>
-                {p.verification_status}
-              </Badge>
+          <div key={p.presentation_id} className="flex gap-3 rounded-lg border border-border bg-surface p-3">
+            <WinTrophy w={w ?? ""} trophy={p.trophy} size={44} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-medium">{p.award_name ?? p.current_name}</span>
+                <Badge variant={p.verification_status === "verified" ? "success" : "muted"}>
+                  {p.verification_status}
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-muted">
+                {p.organisation_name}
+                {p.presentation_year ? ` · ${p.presentation_year}` : p.season_label ? ` · ${p.season_label}` : ""}
+              </p>
+              {p.role === "joint_recipient" && p.joint_with.length > 0 && (
+                <p className="mt-1 text-xs text-muted">Joint with {p.joint_with.filter(Boolean).join(", ")}</p>
+              )}
+              {p.citation && <p className="mt-1 text-xs">{p.citation}</p>}
             </div>
-            <p className="mt-0.5 text-xs text-muted">
-              {p.organisation_name}
-              {p.presentation_year ? ` · ${p.presentation_year}` : p.season_label ? ` · ${p.season_label}` : ""}
-            </p>
-            {p.role === "joint_recipient" && p.joint_with.length > 0 && (
-              <p className="mt-1 text-xs text-muted">Joint with {p.joint_with.filter(Boolean).join(", ")}</p>
-            )}
-            {p.citation && <p className="mt-1 text-xs">{p.citation}</p>}
           </div>
         ))}
       </div>

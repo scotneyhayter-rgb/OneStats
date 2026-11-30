@@ -58,6 +58,26 @@ def seed_default_periods(conn: Connection, workspace_id: UUID, actor: str, organ
     return list_periods(conn, workspace_id, organisation_id)
 
 
+def create_period(conn: Connection, workspace_id: UUID, actor: str, organisation_id: UUID, *,
+                  name: str, start_year: int | None = None, end_year: int | None = None) -> dict[str, Any]:
+    """Add a custom design period (a year range) for an organisation, e.g. '1850-1900'."""
+    if not (name or "").strip():
+        raise ValueError("name_required")
+    if start_year is not None and end_year is not None and start_year > end_year:
+        raise ValueError("invalid_period_range")
+    nxt = conn.execute(
+        text("SELECT COALESCE(MAX(sort_order),0)+1 FROM design_period WHERE workspace_id=:w AND organisation_id=:o"),
+        {"w": workspace_id, "o": organisation_id}).scalar_one()
+    pid = conn.execute(
+        text("INSERT INTO design_period(workspace_id, organisation_id, name, start_year, end_year, "
+             "sort_order, source) VALUES (:w,:o,:n,:s,:e,:so,'custom') RETURNING id"),
+        {"w": workspace_id, "o": organisation_id, "n": name.strip(), "s": start_year, "e": end_year, "so": nxt},
+    ).scalar_one()
+    audit.write_audit(conn, workspace_id, actor, "awards.design_period_created", entity="design_period",
+                      entity_id=str(pid), after={"name": name, "start_year": start_year, "end_year": end_year})
+    return _s(dict(conn.execute(text("SELECT * FROM design_period WHERE id=:id"), {"id": pid}).mappings().first()))
+
+
 def period_for_year(periods: list[dict[str, Any]], year: int | None) -> dict[str, Any] | None:
     """The design period a given presentation year falls in (for automatic historical design selection)."""
     if year is None:

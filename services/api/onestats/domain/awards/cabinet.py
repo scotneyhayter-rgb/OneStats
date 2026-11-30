@@ -25,6 +25,24 @@ def _s(d: dict[str, Any]) -> dict[str, Any]:
     return {k: (str(v) if isinstance(v, UUID) else v) for k, v in d.items()}
 
 
+def _trophy(conn: Connection, workspace_id: UUID, d: dict[str, Any],
+            presentation: dict[str, Any]) -> dict[str, Any]:
+    """Compact trophy badge for one presentation: the resolved per-period image (if any), else a
+    placeholder shape/material — so each individual win can render its own era's trophy (Master §5)."""
+    r = designs.resolve_design(conn, workspace_id, UUID(d["organisation_id"]),
+                               award_definition_id=UUID(d["id"]), category=d.get("category"),
+                               presentation=presentation)
+    a = r.get("asset") or {}
+    if a.get("asset_kind") == "photograph" and a.get("media_asset_id"):
+        return {"has_image": True, "asset_id": a.get("id"), "shape": None, "material": None,
+                "outstanding": False}
+    svg = r.get("svg_key") or "cup:gold"
+    shape = a.get("shape") or svg.split(":")[0]
+    material = a.get("material") or (svg.split(":")[1] if ":" in svg else "gold")
+    return {"has_image": False, "asset_id": None, "shape": shape, "material": material,
+            "outstanding": bool(a.get("is_artwork_outstanding", True))}
+
+
 def _org_name(conn: Connection, org_id: UUID) -> str | None:
     return conn.execute(text("SELECT name FROM organisation WHERE id=:o"), {"o": org_id}).scalar_one_or_none()
 
@@ -159,6 +177,7 @@ def person_cabinet(conn: Connection, workspace_id: UUID, person_id: UUID) -> dic
             "role": role,
             "joint_with": [r.get("name") for r in p.get("recipients", [])
                            if r.get("person_id") != str(person_id)],
+            "trophy": _trophy(conn, workspace_id, d, p),
         })
     out.sort(key=lambda a: (a.get("presentation_year") or 0), reverse=True)
     return {"total": len(out), "by_kind": by_kind, "presentations": out}
@@ -226,6 +245,8 @@ def trophy_detail(conn: Connection, workspace_id: UUID, definition_id: UUID) -> 
     if d is None:
         return None
     d["presentations"] = presentations.list_for_definition(conn, workspace_id, definition_id)
+    for pres in d["presentations"]:
+        pres["trophy"] = _trophy(conn, workspace_id, d, pres)
     d["physical_trophies"] = _physical_trophies(conn, definition_id)
     d["heritage"] = heritage.get_story(conn, workspace_id, definition_id)
     return d
