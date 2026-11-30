@@ -318,6 +318,7 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
   const [criteria, setCriteria] = useState("");
   const [sponsor, setSponsor] = useState("");
   const [fromSeason, setFromSeason] = useState("");
+  const [toSeason, setToSeason] = useState("");
   const [reportId, setReportId] = useState("");
   const [reports, setReports] = useState<SavedReportLite[]>([]);
   const [editing, setEditing] = useState<AwardDefinition | null>(null);
@@ -349,9 +350,11 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
         qualification_criteria: criteria.trim() || undefined,
         sponsor: sponsor.trim() || undefined,
         effective_from_season: fromSeason.trim() || undefined,
+        effective_to_season: toSeason.trim() || undefined,
         saved_report_id: statistical ? (reportId || undefined) : undefined,
       });
-      setName(""); setClassification(""); setCriteria(""); setSponsor(""); setFromSeason(""); setReportId("");
+      setName(""); setClassification(""); setCriteria(""); setSponsor("");
+      setFromSeason(""); setToSeason(""); setReportId("");
       toast.success("Award created"); load();
     } catch (e) { toast.error(msg(e)); } finally { setBusy(false); }
   };
@@ -372,10 +375,12 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
           </div>
           <Textarea placeholder="Criteria — how it's awarded (optional)" value={criteria} rows={2}
             onChange={(e) => setCriteria(e.target.value)} />
+          <Input placeholder="Sponsor (optional)" value={sponsor} onChange={(e) => setSponsor(e.target.value)} />
           <div className="flex gap-2">
-            <Input placeholder="Sponsor (optional)" value={sponsor} onChange={(e) => setSponsor(e.target.value)} />
-            <Input placeholder="First awarded, e.g. 1994-95 (optional)" value={fromSeason}
+            <Input placeholder="First awarded, e.g. 1950-51 (optional)" value={fromSeason}
               onChange={(e) => setFromSeason(e.target.value)} />
+            <Input placeholder="Last awarded — blank = still current" value={toSeason}
+              onChange={(e) => setToSeason(e.target.value)} />
           </div>
           {statistical && (
             <Select value={reportId} onChange={(e) => setReportId(e.target.value)}>
@@ -408,6 +413,7 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
             <div key={d.id} className="flex items-center justify-between gap-2 rounded border border-border p-2">
               <div>
                 <span className="font-medium">{d.current_name}</span>
+                {awardSpan(d) && <span className="ml-2 text-xs tabular-nums text-muted">{awardSpan(d)}</span>}
                 {d.versions.length > 1 && (
                   <span className="ml-1 text-xs text-muted">({d.versions.length} versions)</span>
                 )}
@@ -450,6 +456,16 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
   );
 }
 
+function awardSpan(d: AwardDefinition): string {
+  const cv = d.versions.find((v) => v.status === "active") ?? d.versions[d.versions.length - 1];
+  const from = cv?.effective_from_season;
+  const to = cv?.effective_to_season;
+  if (from && to) return `${from} – ${to}`;
+  if (from) return `since ${from}`;
+  if (to) return `until ${to}`;
+  return "";
+}
+
 function EditAwardModal({ w, def, reports, onClose, onDone }:
   { w: string; def: AwardDefinition; reports: SavedReportLite[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
@@ -457,6 +473,8 @@ function EditAwardModal({ w, def, reports, onClose, onDone }:
   const [criteria, setCriteria] = useState(cur?.qualification_criteria ?? "");
   const [sponsor, setSponsor] = useState(cur?.sponsor ?? "");
   const [fromSeason, setFromSeason] = useState(cur?.effective_from_season ?? "");
+  const [toSeason, setToSeason] = useState(cur?.effective_to_season ?? "");
+  const [current, setCurrent] = useState(!cur?.effective_to_season);
   const [gradeScope, setGradeScope] = useState(cur?.applicable_grade_scope ?? "");
   const [reportId, setReportId] = useState(cur?.saved_report_id ?? "");
   const [classification, setClassification] = useState(def.statistical_classification ?? "");
@@ -472,6 +490,7 @@ function EditAwardModal({ w, def, reports, onClose, onDone }:
         qualification_criteria: criteria.trim() || undefined,
         sponsor: sponsor.trim() || undefined,
         effective_from_season: fromSeason.trim() || undefined,
+        effective_to_season: current ? "" : (toSeason.trim() || ""),
         applicable_grade_scope: gradeScope.trim() || undefined,
         saved_report_id: statistical ? (reportId || undefined) : undefined,
         change_reason: "Award setup",
@@ -500,8 +519,19 @@ function EditAwardModal({ w, def, reports, onClose, onDone }:
           <Field label="Sponsor (optional)">
             <Input value={sponsor} onChange={(e) => setSponsor(e.target.value)} /></Field>
           <Field label="First awarded (season)">
-            <Input value={fromSeason} onChange={(e) => setFromSeason(e.target.value)} placeholder="e.g. 1994-95" /></Field>
+            <Input value={fromSeason} onChange={(e) => setFromSeason(e.target.value)} placeholder="e.g. 1950-51" /></Field>
         </div>
+        <Field label="Last awarded (season)">
+          <div className="flex items-center gap-2">
+            <Input value={current ? "" : toSeason} disabled={current} placeholder="e.g. 1993-94"
+              onChange={(e) => setToSeason(e.target.value)} />
+            <label className="flex shrink-0 items-center gap-1 text-sm">
+              <input type="checkbox" checked={current}
+                onChange={(e) => { setCurrent(e.target.checked); if (e.target.checked) setToSeason(""); }} />
+              Still current
+            </label>
+          </div>
+        </Field>
         {statistical && (
           <Field label="Linked statistical report (drives Calculate winner)">
             <Select value={reportId} onChange={(e) => setReportId(e.target.value)}>

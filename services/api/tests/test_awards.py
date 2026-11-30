@@ -693,12 +693,18 @@ def test_award_setup_fields_land_on_version(conn):
         conn, wid, ACTOR, organisation_id=oid, official_name="Terry Bond Batting Average",
         award_kind="statistical",
         qualification_criteria="Highest batting average in home & away matches, min 200 runs",
-        sponsor="Terry Bond", effective_from_season="1994-95", saved_report_id=rid)
+        sponsor="Terry Bond", effective_from_season="1994-95", effective_to_season="2019-20",
+        saved_report_id=rid)
     cur = definitions.current_version(d["versions"])
     assert cur["qualification_criteria"].startswith("Highest batting average")
     assert cur["sponsor"] == "Terry Bond"
     assert cur["effective_from_season"] == "1994-95"
+    assert cur["effective_to_season"] == "2019-20"
     assert cur["saved_report_id"] == str(rid)
+    # "Still current": clear the end season in place (edit form sends "").
+    definitions.correct_version(conn, wid, ACTOR, UUID(cur["id"]), effective_to_season="")
+    assert (definitions.current_version(definitions.get_definition(conn, UUID(d["id"]))["versions"])
+            ["effective_to_season"] or "") == ""
     # Edit-in-place can clear the report link / change criteria without a new version.
     rid2 = conn.execute(text(
         "INSERT INTO saved_report(workspace_id, name, report, created_by) "

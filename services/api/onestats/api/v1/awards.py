@@ -88,6 +88,7 @@ class DefinitionCreate(BaseModel):
     qualification_criteria: str | None = None
     applicable_grade_scope: str | None = None
     effective_from_season: str | None = None
+    effective_to_season: str | None = None
     saved_report_id: UUID | None = None
 
 
