@@ -16,6 +16,10 @@ const KIND_LABEL: Record<string, string> = {
   statistical: "Statistical", non_statistical: "Award", hybrid: "Hybrid", service: "Service",
 };
 
+// Chronological sort key for a win: its presentation year, or the start year parsed from the season label.
+const chron = (p: PersonCabinetEntry) =>
+  p.presentation_year ?? (p.season_label ? parseInt(p.season_label.slice(0, 4), 10) || 0 : 0);
+
 export function PlayerTrophyCabinet({ personId }: { personId: string }) {
   const { current } = useWorkspace();
   const w = current?.id;
@@ -32,7 +36,8 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
   }, [w, personId]);
 
   // Group wins by the club that presented them (own + predecessor/merged clubs), each its own shelf —
-  // mirroring the Organisation Trophy Room so a player's cabinet reads the same way.
+  // mirroring the Organisation Trophy Room so a player's cabinet reads the same way. Within a shelf, wins
+  // read chronologically left→right (oldest first), via `chron` below.
   const shelves = useMemo(() => {
     const map = new Map<string, PersonCabinetEntry[]>();
     for (const p of cab?.presentations ?? []) {
@@ -41,6 +46,7 @@ export function PlayerTrophyCabinet({ personId }: { personId: string }) {
       arr.push(p);
       map.set(key, arr);
     }
+    for (const arr of map.values()) arr.sort((a, b) => chron(a) - chron(b));
     return [...map.entries()];
   }, [cab]);
 
