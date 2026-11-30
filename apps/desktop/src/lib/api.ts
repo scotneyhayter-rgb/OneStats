@@ -1643,6 +1643,11 @@ export interface DesignPeriod {
   sort_order: number;
   source: string;
 }
+export interface PeriodDesign {
+  period: DesignPeriod;
+  asset: { id: string; asset_kind: string; label: string | null } | null;
+  has_image: boolean;
+}
 export interface ApplicableVersion {
   version: AwardVersion | null;
   certain: boolean;
@@ -2470,6 +2475,36 @@ export const api = {
     request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`, { method: "PUT", body }),
   awardsDesignPeriods: (w: string, organisationId: string) =>
     request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
+  awardsPeriodDesigns: (w: string, definitionId: string, organisationId: string) =>
+    request<PeriodDesign[]>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/period-designs${qs({ organisation_id: organisationId })}`),
+  awardsCreatePeriod: (w: string, body: { organisation_id: string; name: string; start_year?: number | null; end_year?: number | null }) =>
+    request<DesignPeriod>(`/api/v1/workspaces/${w}/awards/design-periods`, { method: "POST", body }),
+  awardsSeedPeriods: (w: string, organisationId: string) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods/seed`, { method: "POST", body: { organisation_id: organisationId } }),
+  awardsUploadPeriodImage: async (w: string, definitionId: string, periodId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(
+      `${getApiBase()}/api/v1/workspaces/${w}/awards/definitions/${definitionId}/period-image${qs({ design_period_id: periodId })}`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; trophy_graphic_asset_id: string }>;
+  },
+  awardsClearPeriodImage: (w: string, definitionId: string, periodId: string) =>
+    request<{ ok: boolean }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/period-image${qs({ design_period_id: periodId })}`,
+      { method: "DELETE" }),
+  awardsDesignAssetImageUrl: async (w: string, assetId: string): Promise<string | null> => {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/awards/design-assets/${assetId}/image`, { headers });
+    if (!resp.ok) return null;
+    return URL.createObjectURL(await resp.blob());
+  },
   listSavedReports: (w: string) =>
     request<SavedReportLite[]>(`/api/v1/workspaces/${w}/stats/saved-reports`),
   awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>

@@ -191,6 +191,13 @@ class PresentationUpdate(BaseModel):
     correction_reason: str | None = None
 
 
+class PeriodCreate(BaseModel):
+    organisation_id: UUID
+    name: str
+    start_year: int | None = None
+    end_year: int | None = None
+
+
 class SeedPeriodsBody(BaseModel):
     organisation_id: UUID
     force: bool = False
@@ -496,6 +503,83 @@ def assign_design(workspace_id: UUID, body: AssignDesignBody, settings: Settings
                                      award_definition_id=body.award_definition_id,
                                      trophy_graphic_asset_id=body.trophy_graphic_asset_id,
                                      design_period_id=body.design_period_id)
+
+
+@router.post("/design-periods", status_code=status.HTTP_201_CREATED)
+def create_design_period(workspace_id: UUID, body: PeriodCreate, settings: SettingsDep,
+                         ctx: DesignCtx) -> dict[str, Any]:
+    """Add a custom design period (a year range, e.g. 1850–1900) for an organisation."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return design_periods.create_period(conn, workspace_id, str(ctx.user["id"]), body.organisation_id,
+                                                name=body.name, start_year=body.start_year, end_year=body.end_year)
+        except ValueError as exc:
+            raise _err(exc) from exc
+
+
+@router.get("/definitions/{definition_id}/period-designs")
+def period_designs(workspace_id: UUID, definition_id: UUID, organisation_id: UUID, settings: SettingsDep,
+                   ctx: ViewCtx) -> list[dict[str, Any]]:
+    """The award's trophy style for each of the organisation's design periods — which era shows which
+    graphic. Used by the per-period trophy-style editor and to render the right trophy per winner year."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return designs.period_designs(conn, workspace_id, organisation_id, definition_id)
+
+
+@router.post("/definitions/{definition_id}/period-image", status_code=status.HTTP_201_CREATED)
+async def upload_period_image(workspace_id: UUID, definition_id: UUID, design_period_id: UUID,
+                              settings: SettingsDep, ctx: DesignCtx, file: UploadFile) -> dict[str, Any]:
+    """Upload a trophy image for ONE design period of the award. Winners whose year falls in that period
+    then show this image (Master §5 — a real photograph per era takes precedence over placeholders)."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty_file")
+    if not (file.content_type or "").lower().startswith("image/"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "not_an_image")
+    if len(raw) > settings.max_media_bytes:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file_too_large")
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        d = definitions.get_definition(conn, definition_id)
+        if d is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "definition_not_found")
+        try:
+            media = media_assets.create_internal_asset(
+                conn, settings, workspace_id, str(ctx.user["id"]), raw=raw,
+                content_type=file.content_type or "image/png",
+                original_filename=file.filename, kind="trophy_period_photo")
+            asset = designs.create_photo_asset(
+                conn, workspace_id, str(ctx.user["id"]), organisation_id=UUID(d["organisation_id"]),
+                award_category=d.get("category") or d.get("award_kind") or "custom",
+                media_asset_id=media["id"], label=f"{d.get('current_name') or 'Trophy'} photo",
+                design_period_id=design_period_id)
+            designs.assign_design(conn, workspace_id, str(ctx.user["id"]),
+                                  award_definition_id=definition_id,
+                                  trophy_graphic_asset_id=UUID(asset["id"]), design_period_id=design_period_id)
+        except ValueError as exc:
+            raise _err(exc) from exc
+    return {"ok": True, "trophy_graphic_asset_id": str(asset["id"])}
+
+
+@router.delete("/definitions/{definition_id}/period-image")
+def clear_period_image(workspace_id: UUID, definition_id: UUID, design_period_id: UUID,
+                       settings: SettingsDep, ctx: DesignCtx) -> dict[str, Any]:
+    """Remove the award's trophy image for a period (that era reverts to the placeholder)."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        designs.remove_assignment(conn, workspace_id, str(ctx.user["id"]), definition_id, design_period_id)
+    return {"ok": True}
+
+
+@router.get("/design-assets/{asset_id}/image")
+def get_design_asset_image(workspace_id: UUID, asset_id: UUID, settings: SettingsDep, ctx: ViewCtx):
+    """Serve a trophy graphic asset's uploaded image to any viewer with ``award.view``."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        a = designs.get_asset(conn, asset_id)
+        if a is None or not a.get("media_asset_id"):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no_image")
+        asset = media_assets.get_asset(conn, UUID(a["media_asset_id"]))
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no_image")
+    return _serve_asset(settings, workspace_id, asset)
 
 
 @router.get("/public-export")

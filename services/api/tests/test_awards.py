@@ -705,12 +705,47 @@ def test_award_setup_fields_land_on_version(conn):
     definitions.correct_version(conn, wid, ACTOR, UUID(cur["id"]), effective_to_season="")
     assert (definitions.current_version(definitions.get_definition(conn, UUID(d["id"]))["versions"])
             ["effective_to_season"] or "") == ""
-    # Edit-in-place can clear the report link / change criteria without a new version.
+    # Edit-in-place can re-link the report without creating a new version.
     rid2 = conn.execute(text(
         "INSERT INTO saved_report(workspace_id, name, report, created_by) "
         "VALUES (:w,'Bowling Average','bowling_average',:by) RETURNING id"),
         {"w": wid, "by": ACTOR}).scalar_one()
     definitions.correct_version(conn, wid, ACTOR, UUID(cur["id"]), saved_report_id=rid2)
-    cur2 = definitions.current_version(definitions.get_definition(conn, UUID(d["id"]))["versions"])
-    assert cur2["saved_report_id"] == str(rid2)
+    assert (definitions.current_version(definitions.get_definition(conn, UUID(d["id"]))["versions"])
+            ["saved_report_id"]) == str(rid2)
     assert len(definitions.get_definition(conn, UUID(d["id"]))["versions"]) == 1  # no new version
+
+
+def test_per_period_trophy_style(conn):
+    """A different trophy image per design period: a winner's year selects the image for its period."""
+    wid = _ws(conn, "AW PERIODS")
+    oid = _org(conn, wid)
+    d = definitions.create_definition(conn, wid, ACTOR, organisation_id=oid, official_name="Club Champion")
+    did = UUID(d["id"])
+    p1 = design_periods.create_period(conn, wid, ACTOR, oid, name="1850-1900", start_year=1850, end_year=1900)
+    p2 = design_periods.create_period(conn, wid, ACTOR, oid, name="1901-1920", start_year=1901, end_year=1920)
+
+    def _photo(tag, pid):
+        mid = conn.execute(text(
+            "INSERT INTO media_asset(workspace_id, storage_provider, storage_locator, content_type, kind, "
+            "created_by) VALUES (:w,'internal',:loc,'image/png','trophy_period_photo',:by) RETURNING id"),
+            {"w": wid, "loc": f"trophy/{tag}.png", "by": ACTOR}).scalar_one()
+        a = designs.create_photo_asset(conn, wid, ACTOR, organisation_id=oid, award_category="major",
+                                       media_asset_id=mid, label=tag, design_period_id=UUID(pid))
+        designs.assign_design(conn, wid, ACTOR, award_definition_id=did,
+                              trophy_graphic_asset_id=UUID(a["id"]), design_period_id=UUID(pid))
+        return a["id"]
+
+    a1 = _photo("era1", p1["id"])
+    a2 = _photo("era2", p2["id"])
+    by_name = {x["period"]["name"]: x for x in designs.period_designs(conn, wid, oid, did)}
+    assert by_name["1850-1900"]["has_image"] and by_name["1901-1920"]["has_image"]
+    # A 1875 winner shows era1's image; a 1910 winner shows era2's — selected automatically by year.
+    assert designs.resolve_design(conn, wid, oid, award_definition_id=did, category="major",
+                                  presentation={"presentation_year": 1875})["asset"]["id"] == a1
+    assert designs.resolve_design(conn, wid, oid, award_definition_id=did, category="major",
+                                  presentation={"presentation_year": 1910})["asset"]["id"] == a2
+    # Removing era2's image reverts that period (no longer has its own image).
+    designs.remove_assignment(conn, wid, ACTOR, did, UUID(p2["id"]))
+    assert {x["period"]["name"]: x["has_image"]
+            for x in designs.period_designs(conn, wid, oid, did)}["1901-1920"] is False

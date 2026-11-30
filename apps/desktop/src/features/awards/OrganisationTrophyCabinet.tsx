@@ -18,7 +18,8 @@ import { Select } from "../../components/ui/select";
 import { useAuth } from "../../lib/auth";
 import {
   api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy,
-  type LinkableRecognition, type Person, type SavedReportLite, type ServiceLeadershipRow,
+  type LinkableRecognition, type PeriodDesign, type Person, type SavedReportLite,
+  type ServiceLeadershipRow,
 } from "../../lib/api";
 import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
@@ -233,20 +234,23 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
 /** Cabinet thumbnail: the award's real photograph when one is uploaded, else the SVG placeholder. */
 function TrophyThumb({ w, t, size }: { w: string; t: CabinetTrophy; size: number }) {
   const [url, setUrl] = useState<string | null>(null);
+  const designAsset = t.design?.asset;
+  // A resolved photograph design asset (e.g. a per-period image) renders as a real image too.
+  const photoAssetId = designAsset?.asset_kind === "photograph" && designAsset.media_asset_id
+    ? designAsset.id : undefined;
   useEffect(() => {
     let active = true;
     let created: string | null = null;
-    if (t.has_photo) {
-      api.awardsTrophyPhotoUrl(w, t.id).then((u) => {
-        if (!active) { if (u) URL.revokeObjectURL(u); return; }
-        created = u; setUrl(u);
-      }).catch(() => {});
-    } else {
-      setUrl(null);
-    }
+    const apply = (u: string | null) => {
+      if (!active) { if (u) URL.revokeObjectURL(u); return; }
+      created = u; setUrl(u);
+    };
+    if (t.has_photo) api.awardsTrophyPhotoUrl(w, t.id).then(apply).catch(() => {});
+    else if (photoAssetId) api.awardsDesignAssetImageUrl(w, photoAssetId).then(apply).catch(() => {});
+    else setUrl(null);
     return () => { active = false; if (created) URL.revokeObjectURL(created); };
-  }, [w, t.id, t.has_photo]);
-  if (t.has_photo && url) {
+  }, [w, t.id, t.has_photo, photoAssetId]);
+  if ((t.has_photo || photoAssetId) && url) {
     return <img src={url} alt="" className="rounded object-cover shrink-0"
       style={{ width: size, height: size }} />;
   }
@@ -434,7 +438,7 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
       </div>
 
       {editing && (
-        <EditAwardModal w={w} def={editing} reports={reports}
+        <EditAwardModal w={w} def={editing} reports={reports} canDesign={canDesign}
           onClose={() => setEditing(null)} onDone={() => { setEditing(null); load(); }} />
       )}
       {renaming && (
@@ -466,8 +470,115 @@ function awardSpan(d: AwardDefinition): string {
   return "";
 }
 
-function EditAwardModal({ w, def, reports, onClose, onDone }:
-  { w: string; def: AwardDefinition; reports: SavedReportLite[]; onClose: () => void; onDone: () => void }) {
+function PeriodStylesSection({ w, def }: { w: string; def: AwardDefinition }) {
+  const toast = useToast();
+  const org = def.organisation_id;
+  const [pds, setPds] = useState<PeriodDesign[] | null>(null);
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [pName, setPName] = useState("");
+  const [pFrom, setPFrom] = useState("");
+  const [pTo, setPTo] = useState("");
+  const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const load = useCallback(() => {
+    api.awardsPeriodDesigns(w, def.id, org).then(setPds).catch(() => setPds([]));
+  }, [w, def.id, org]);
+  useEffect(load, [load]);
+
+  useEffect(() => {
+    (pds ?? []).forEach((pd) => {
+      if (pd.has_image && pd.asset && !urls[pd.asset.id]) {
+        const aid = pd.asset.id;
+        api.awardsDesignAssetImageUrl(w, aid).then((u) => { if (u) setUrls((prev) => ({ ...prev, [aid]: u })); }).catch(() => {});
+      }
+    });
+  }, [pds, w, urls]);
+
+  const upload = async (periodId: string, file: File) => {
+    setBusy(periodId);
+    try { await api.awardsUploadPeriodImage(w, def.id, periodId, file); toast.success("Image set for this period"); load(); }
+    catch (e) { toast.error(msg(e)); } finally { setBusy(null); }
+  };
+  const clear = async (periodId: string) => {
+    setBusy(periodId);
+    try { await api.awardsClearPeriodImage(w, def.id, periodId); toast.success("Image removed"); load(); }
+    catch (e) { toast.error(msg(e)); } finally { setBusy(null); }
+  };
+  const seed = async () => {
+    try { await api.awardsSeedPeriods(w, org); toast.success("Default periods added"); load(); }
+    catch (e) { toast.error(msg(e)); }
+  };
+  const addPeriod = async () => {
+    if (!pName.trim()) return;
+    try {
+      await api.awardsCreatePeriod(w, { organisation_id: org, name: pName.trim(),
+        start_year: pFrom ? Number(pFrom) : null, end_year: pTo ? Number(pTo) : null });
+      setPName(""); setPFrom(""); setPTo(""); setAddOpen(false); toast.success("Period added"); load();
+    } catch (e) { toast.error(msg(e)); }
+  };
+  const rangeLabel = (p: PeriodDesign["period"]) => `${p.start_year ?? "…"}–${p.end_year ?? "present"}`;
+
+  return (
+    <div className="rounded-lg border border-border p-3 space-y-2">
+      <p className="text-sm font-medium">Trophy style by period</p>
+      <p className="text-xs text-muted">
+        Upload a different image per era; a winner's year shows the image for its period, and periods with
+        no image fall back to the placeholder.
+      </p>
+      {pds === null ? (
+        <p className="text-xs text-muted">Loading…</p>
+      ) : pds.length === 0 ? (
+        <Button variant="outline" onClick={seed}>Add the default periods</Button>
+      ) : (
+        <div className="space-y-1.5">
+          {pds.map((pd) => (
+            <div key={pd.period.id} className="flex items-center gap-2 rounded border border-border p-2">
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded bg-muted/30">
+                {pd.has_image && pd.asset && urls[pd.asset.id]
+                  ? <img src={urls[pd.asset.id]} alt="" className="h-full w-full object-cover" />
+                  : <div className="flex h-full w-full items-center justify-center text-[9px] text-muted">placeholder</div>}
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="text-sm font-medium">{pd.period.name}</span>
+                <span className="ml-1 text-xs tabular-nums text-muted">{rangeLabel(pd.period)}</span>
+              </div>
+              <input ref={(el) => { fileRefs.current[pd.period.id] = el; }} type="file" accept="image/*" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(pd.period.id, f); }} />
+              <Button variant="ghost" disabled={busy === pd.period.id}
+                onClick={() => fileRefs.current[pd.period.id]?.click()}>
+                {pd.has_image ? "Replace" : "Upload"}
+              </Button>
+              {pd.has_image && (
+                <Button variant="ghost" disabled={busy === pd.period.id} onClick={() => clear(pd.period.id)}>Remove</Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {addOpen ? (
+        <div className="space-y-2 rounded border border-border p-2">
+          <Input placeholder="Period name, e.g. 1850–1900" value={pName} onChange={(e) => setPName(e.target.value)} />
+          <div className="flex gap-2">
+            <Input placeholder="From year" value={pFrom} onChange={(e) => setPFrom(e.target.value)} />
+            <Input placeholder="To year (blank = open)" value={pTo} onChange={(e) => setPTo(e.target.value)} />
+          </div>
+          <div className="flex gap-2">
+            <Button onClick={addPeriod} disabled={!pName.trim()}>Add period</Button>
+            <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        pds !== null && pds.length > 0 && <Button variant="ghost" onClick={() => setAddOpen(true)}>+ Add a custom period</Button>
+      )}
+    </div>
+  );
+}
+
+function EditAwardModal({ w, def, reports, canDesign, onClose, onDone }:
+  { w: string; def: AwardDefinition; reports: SavedReportLite[]; canDesign: boolean;
+    onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const cur = def.versions.find((v) => v.status === "active") ?? def.versions[def.versions.length - 1];
   const [criteria, setCriteria] = useState(cur?.qualification_criteria ?? "");
@@ -552,6 +663,7 @@ function EditAwardModal({ w, def, reports, onClose, onDone }:
           <Field label="Applies to grade (optional)">
             <Input value={gradeScope} onChange={(e) => setGradeScope(e.target.value)} placeholder="e.g. A Grade" /></Field>
         </div>
+        {canDesign && <PeriodStylesSection w={w} def={def} />}
         <p className="text-xs text-muted">
           Edits the award's current era in place. To change the name for a new era, use Rename instead.
         </p>
