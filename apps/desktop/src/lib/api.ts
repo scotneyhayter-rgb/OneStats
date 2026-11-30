@@ -2604,6 +2604,18 @@ export const api = {
       `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-candidates`, { method: "POST", body }),
   awardsConfirmCandidate: (w: string, definitionId: string, body: Record<string, unknown>) =>
     request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/confirm-candidate`, { method: "POST", body }),
+  awardsCalculateAllSeasons: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<{ report: string | null; official: boolean; metric?: string | null; season_scoped?: boolean;
+              message?: string; note?: string;
+              seasons: { season_label: string; already_recorded: boolean; recorded_winners: string[];
+                top: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean } | null;
+                candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-all-seasons`, { method: "POST", body }),
+  awardsConfirmCandidatesBatch: (w: string, definitionId: string,
+    body: { selections: { season_label: string; person_id: string; presentation_year?: number; award_version_id?: string; citation?: string }[]; saved_report_id?: string; skip_recorded?: boolean }) =>
+    request<{ created: { season_label: string; presentation_id: string }[]; created_count: number;
+              skipped: { season_label: string; reason: string }[]; skipped_count: number }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/confirm-candidates-batch`, { method: "POST", body }),
   awardsSeedDesignLibrary: (w: string, force = false) =>
     request<{ created: number }>(`/api/v1/workspaces/${w}/awards/design-library/seed`, { method: "POST", body: { force } }),
   awardsDesignCoverage: (w: string, organisationId: string) =>

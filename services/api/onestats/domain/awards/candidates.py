@@ -114,6 +114,112 @@ def confirm_candidate(conn: Connection, workspace_id: UUID, actor: str, award_de
     return pres
 
 
+def _seasons_in_range(conn: Connection, workspace_id: UUID, from_label: str | None,
+                      to_label: str | None) -> list[str]:
+    """Distinct season labels recorded for the workspace, narrowed to the award's effective season range
+    when it has one. Season labels (e.g. '1950-51') sort chronologically, so a string compare is correct.
+    Only seasons that actually exist are returned — none is invented (Master §13)."""
+    rows = conn.execute(
+        text("SELECT DISTINCT label FROM season WHERE workspace_id=:w AND label IS NOT NULL "
+             "ORDER BY label"), {"w": workspace_id}).mappings().all()
+    labels = [r["label"] for r in rows]
+    if from_label:
+        labels = [x for x in labels if x >= from_label]
+    if to_label:
+        labels = [x for x in labels if x <= to_label]
+    return labels
+
+
+def _recorded_seasons(conn: Connection, workspace_id: UUID,
+                      award_definition_id: UUID) -> dict[str, list[str]]:
+    """Season label → names already recorded as winners for this award, so a batch run never silently
+    double-records a season that has an existing presentation."""
+    rows = conn.execute(
+        text("SELECT ap.season_label, p.display_name AS name FROM award_presentation ap "
+             "LEFT JOIN award_presentation_recipient r ON r.award_presentation_id = ap.id "
+             "LEFT JOIN person p ON p.id = r.person_id "
+             "WHERE ap.workspace_id=:w AND ap.award_definition_id=:d AND ap.season_label IS NOT NULL"),
+        {"w": workspace_id, "d": award_definition_id}).mappings().all()
+    out: dict[str, list[str]] = {}
+    for r in rows:
+        out.setdefault(r["season_label"], [])
+        if r["name"]:
+            out[r["season_label"]].append(r["name"])
+    return out
+
+
+def calculate_all_seasons(conn: Connection, workspace_id: UUID, award_definition_id: UUID, *,
+                          saved_report_id: str | None = None, top: int = 3) -> dict[str, Any]:
+    """Suggest candidates for EVERY season in the award's effective range, in one pass — so an admin can
+    confirm a whole award's history at once. Read-only; writes nothing and marks nothing official. Each
+    season already recorded is flagged so a later batch-confirm can skip it (Master §6/§13/§14)."""
+    d = definitions.get_definition(conn, award_definition_id)
+    if d is None:
+        raise ValueError("definition_not_found")
+    rid = saved_report_id or _linked_report_id(conn, d)
+    if not rid:
+        return {"award_definition_id": str(award_definition_id), "report": None, "official": False,
+                "seasons": [], "message": "No statistical report is linked to this award — link one or "
+                "determine winners manually (Master §14)."}
+    sr = _saved_report(conn, rid)
+    if sr is None:
+        return {"award_definition_id": str(award_definition_id), "report": None, "official": False,
+                "seasons": [], "message": "Linked report not found."}
+    season_scoped = catalogue.report_supports_season(sr["report"])
+    cur = definitions.current_version(d.get("versions", [])) or {}
+    labels = _seasons_in_range(conn, workspace_id, cur.get("effective_from_season"),
+                               cur.get("effective_to_season"))
+    recorded = _recorded_seasons(conn, workspace_id, award_definition_id)
+    seasons = []
+    metric = None
+    for label in labels:
+        res = calculate_candidates(conn, workspace_id, award_definition_id, saved_report_id=rid,
+                                   season_label=label, extra_filters={"season_label": label}, top=top)
+        cands = res.get("candidates", [])
+        metric = metric or res.get("metric")
+        seasons.append({"season_label": label, "candidates": cands,
+                        "top": cands[0] if cands else None,
+                        "already_recorded": label in recorded,
+                        "recorded_winners": recorded.get(label, [])})
+    note = ("Suggested candidates per season computed from verified data — NOT official winners; confirm "
+            "each recipient (Master §6/§14).")
+    if not season_scoped:
+        note = ("This report is not season-scoped, so every season shows the same ranking — link a "
+                "season-aware report before confirming by season. " + note)
+    return {"award_definition_id": str(award_definition_id), "report": sr["report"],
+            "report_title": None, "official": False, "metric": metric, "season_scoped": season_scoped,
+            "seasons": seasons, "note": note}
+
+
+def confirm_candidates_batch(conn: Connection, workspace_id: UUID, actor: str,
+                             award_definition_id: UUID, *, selections: list[dict[str, Any]],
+                             saved_report_id: str | None = None,
+                             skip_recorded: bool = True) -> dict[str, Any]:
+    """Confirm several seasons' recipients at once. Each creates a canonical (unverified) presentation
+    with its own immutable decision snapshot, exactly as a single confirm does; seasons already recorded
+    are skipped by default so a re-run never duplicates. Never auto-verifies (Master §14)."""
+    recorded = _recorded_seasons(conn, workspace_id, award_definition_id) if skip_recorded else {}
+    created: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for sel in selections:
+        label = sel.get("season_label")
+        if skip_recorded and label in recorded:
+            skipped.append({"season_label": label, "reason": "already_recorded"})
+            continue
+        if not sel.get("person_id"):
+            skipped.append({"season_label": label, "reason": "no_recipient"})
+            continue
+        pres = confirm_candidate(
+            conn, workspace_id, actor, award_definition_id, person_id=UUID(str(sel["person_id"])),
+            saved_report_id=saved_report_id, season_label=label,
+            presentation_year=sel.get("presentation_year"),
+            award_version_id=UUID(str(sel["award_version_id"])) if sel.get("award_version_id") else None,
+            citation=sel.get("citation"))
+        created.append({"season_label": label, "presentation_id": pres["id"]})
+    return {"award_definition_id": str(award_definition_id), "created": created, "skipped": skipped,
+            "created_count": len(created), "skipped_count": len(skipped)}
+
+
 def get_snapshot(conn: Connection, workspace_id: UUID, presentation_id: UUID) -> dict[str, Any] | None:
     r = conn.execute(
         text("SELECT * FROM award_decision_snapshot WHERE workspace_id=:w AND award_presentation_id=:p"),
