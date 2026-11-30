@@ -1518,6 +1518,13 @@ export interface AwardVersion {
   precision: string;
   status: string;
   sort_order: number | null;
+  saved_report_id: string | null;
+}
+export interface SavedReportLite {
+  id: string;
+  name: string;
+  report: string;
+  shared: boolean;
 }
 export interface AwardDefinition {
   id: string;
@@ -2463,6 +2470,8 @@ export const api = {
     request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`, { method: "PUT", body }),
   awardsDesignPeriods: (w: string, organisationId: string) =>
     request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
+  listSavedReports: (w: string) =>
+    request<SavedReportLite[]>(`/api/v1/workspaces/${w}/stats/saved-reports`),
   awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>
     request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions`, { method: "POST", body }),
   awardsUpdateDefinition: (w: string, definitionId: string, body: Record<string, unknown>) =>

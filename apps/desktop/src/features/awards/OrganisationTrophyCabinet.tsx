@@ -18,7 +18,7 @@ import { Select } from "../../components/ui/select";
 import { useAuth } from "../../lib/auth";
 import {
   api, ApiError, type AwardDefinition, type AwardPresentation, type CabinetTrophy,
-  type LinkableRecognition, type Person, type ServiceLeadershipRow,
+  type LinkableRecognition, type Person, type SavedReportLite, type ServiceLeadershipRow,
 } from "../../lib/api";
 import { can } from "../../lib/permissions";
 import { useToast } from "../../lib/toast";
@@ -315,10 +315,17 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
   const [retiring, setRetiring] = useState<AwardDefinition | null>(null);
   const [coverage, setCoverage] = useState<{ all_categories_meet_minimum: boolean; professional_artwork_outstanding: boolean } | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [criteria, setCriteria] = useState("");
+  const [sponsor, setSponsor] = useState("");
+  const [fromSeason, setFromSeason] = useState("");
+  const [reportId, setReportId] = useState("");
+  const [reports, setReports] = useState<SavedReportLite[]>([]);
+  const [editing, setEditing] = useState<AwardDefinition | null>(null);
 
   const load = useCallback(() => {
     api.awardsDefinitions(w, organisationId).then(setDefs).catch((e) => toast.error(msg(e)));
     api.awardsDesignCoverage(w, organisationId).then(setCoverage).catch(() => setCoverage(null));
+    api.listSavedReports(w).then(setReports).catch(() => setReports([]));
   }, [w, organisationId]);
   useEffect(load, [load]);
 
@@ -331,6 +338,7 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
     } catch (e) { toast.error(msg(e)); } finally { setSeeding(false); }
   };
 
+  const statistical = kind === "statistical" || kind === "hybrid";
   const create = async () => {
     if (!name.trim()) return;
     setBusy(true);
@@ -338,8 +346,13 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
       await api.awardsCreateDefinition(w, {
         organisation_id: organisationId, official_name: name.trim(), award_kind: kind,
         statistical_classification: classification.trim() || undefined,
+        qualification_criteria: criteria.trim() || undefined,
+        sponsor: sponsor.trim() || undefined,
+        effective_from_season: fromSeason.trim() || undefined,
+        saved_report_id: statistical ? (reportId || undefined) : undefined,
       });
-      setName(""); setClassification(""); toast.success("Award created"); load();
+      setName(""); setClassification(""); setCriteria(""); setSponsor(""); setFromSeason(""); setReportId("");
+      toast.success("Award created"); load();
     } catch (e) { toast.error(msg(e)); } finally { setBusy(false); }
   };
 
@@ -357,6 +370,19 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
             <Input placeholder="Statistical classification (optional)" value={classification}
               onChange={(e) => setClassification(e.target.value)} />
           </div>
+          <Textarea placeholder="Criteria — how it's awarded (optional)" value={criteria} rows={2}
+            onChange={(e) => setCriteria(e.target.value)} />
+          <div className="flex gap-2">
+            <Input placeholder="Sponsor (optional)" value={sponsor} onChange={(e) => setSponsor(e.target.value)} />
+            <Input placeholder="First awarded, e.g. 1994-95 (optional)" value={fromSeason}
+              onChange={(e) => setFromSeason(e.target.value)} />
+          </div>
+          {statistical && (
+            <Select value={reportId} onChange={(e) => setReportId(e.target.value)}>
+              <option value="">Link a statistical report (optional)…</option>
+              {reports.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </Select>
+          )}
           <Button onClick={create} disabled={busy || !name.trim()}>Create award</Button>
         </div>
 
@@ -390,6 +416,7 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
               <div className="flex items-center gap-1">
                 <AwardPhotoControl w={w} definitionId={d.id} hasPhoto={!!d.photo_media_asset_id}
                   canDesign={canDesign} onChanged={load} />
+                <Button variant="ghost" onClick={() => setEditing(d)}>Edit</Button>
                 <Button variant="ghost" onClick={() => setRenaming(d)}>Rename</Button>
                 {d.status !== "retired" && (
                   <Button variant="ghost" onClick={() => setRetiring(d)}>Retire</Button>
@@ -400,6 +427,10 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
         </div>
       </div>
 
+      {editing && (
+        <EditAwardModal w={w} def={editing} reports={reports}
+          onClose={() => setEditing(null)} onDone={() => { setEditing(null); load(); }} />
+      )}
       {renaming && (
         <RenameModal w={w} def={renaming} onClose={() => setRenaming(null)}
           onDone={() => { setRenaming(null); load(); }} />
@@ -415,6 +446,90 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
             setRetiring(null); load();
           }} />
       )}
+    </Modal>
+  );
+}
+
+function EditAwardModal({ w, def, reports, onClose, onDone }:
+  { w: string; def: AwardDefinition; reports: SavedReportLite[]; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const cur = def.versions.find((v) => v.status === "active") ?? def.versions[def.versions.length - 1];
+  const [criteria, setCriteria] = useState(cur?.qualification_criteria ?? "");
+  const [sponsor, setSponsor] = useState(cur?.sponsor ?? "");
+  const [fromSeason, setFromSeason] = useState(cur?.effective_from_season ?? "");
+  const [gradeScope, setGradeScope] = useState(cur?.applicable_grade_scope ?? "");
+  const [reportId, setReportId] = useState(cur?.saved_report_id ?? "");
+  const [classification, setClassification] = useState(def.statistical_classification ?? "");
+  const [kind, setKind] = useState(def.award_kind);
+  const [busy, setBusy] = useState(false);
+  const statistical = kind === "statistical" || kind === "hybrid";
+
+  const save = async () => {
+    if (!cur) { toast.error("This award has no version to edit"); return; }
+    setBusy(true);
+    try {
+      await api.awardsCorrectVersion(w, cur.id, {
+        qualification_criteria: criteria.trim() || undefined,
+        sponsor: sponsor.trim() || undefined,
+        effective_from_season: fromSeason.trim() || undefined,
+        applicable_grade_scope: gradeScope.trim() || undefined,
+        saved_report_id: statistical ? (reportId || undefined) : undefined,
+        change_reason: "Award setup",
+      });
+      await api.awardsUpdateDefinition(w, def.id, {
+        award_kind: kind,
+        statistical_classification: classification.trim() || undefined,
+      });
+      toast.success("Award updated"); onDone();
+    } catch (e) { toast.error(msg(e)); setBusy(false); }
+  };
+
+  return (
+    <Modal open title={`Edit — ${def.current_name ?? "award"}`} onClose={onClose}>
+      <div className="space-y-3">
+        <Field label="Award type">
+          <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </Select>
+        </Field>
+        <Field label="Criteria — how it's awarded">
+          <Textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} rows={2}
+            placeholder="e.g. Highest batting average in home &amp; away matches, min 200 runs" />
+        </Field>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Sponsor (optional)">
+            <Input value={sponsor} onChange={(e) => setSponsor(e.target.value)} /></Field>
+          <Field label="First awarded (season)">
+            <Input value={fromSeason} onChange={(e) => setFromSeason(e.target.value)} placeholder="e.g. 1994-95" /></Field>
+        </div>
+        {statistical && (
+          <Field label="Linked statistical report (drives Calculate winner)">
+            <Select value={reportId} onChange={(e) => setReportId(e.target.value)}>
+              <option value="">— none (determine manually) —</option>
+              {reports.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </Select>
+          </Field>
+        )}
+        {statistical && reports.length === 0 && (
+          <p className="text-xs text-muted">
+            No saved reports yet — build the ranking in Statistics (e.g. batting average, home &amp; away,
+            min 200 runs), save it, then come back and link it here.
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Statistical classification (optional)">
+            <Input value={classification} onChange={(e) => setClassification(e.target.value)} /></Field>
+          <Field label="Applies to grade (optional)">
+            <Input value={gradeScope} onChange={(e) => setGradeScope(e.target.value)} placeholder="e.g. A Grade" /></Field>
+        </div>
+        <p className="text-xs text-muted">
+          Edits the award's current era in place. To change the name for a new era, use Rename instead.
+        </p>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={save} disabled={busy}>Save</Button>
+        </div>
+      </div>
     </Modal>
   );
 }

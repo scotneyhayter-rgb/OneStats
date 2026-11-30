@@ -678,3 +678,33 @@ def test_trophy_photo_set_clear_surfaces_in_cabinet(conn):
     definitions.clear_photo(conn, wid, ACTOR, UUID(did))
     assert definitions.get_definition(conn, UUID(did))["photo_media_asset_id"] is None
     assert conn.execute(text("SELECT 1 FROM media_asset WHERE id=:a"), {"a": aid}).scalar_one() == 1
+
+
+def test_award_setup_fields_land_on_version(conn):
+    """Award setup form path: criteria, sponsor, first-awarded season and a linked statistical report
+    persist on the award's current version (create), and correct_version can re-link the report in place."""
+    wid = _ws(conn, "AW SETUP")
+    oid = _org(conn, wid)
+    rid = conn.execute(text(
+        "INSERT INTO saved_report(workspace_id, name, report, created_by) "
+        "VALUES (:w,'Batting Average','batting_average',:by) RETURNING id"),
+        {"w": wid, "by": ACTOR}).scalar_one()
+    d = definitions.create_definition(
+        conn, wid, ACTOR, organisation_id=oid, official_name="Terry Bond Batting Average",
+        award_kind="statistical",
+        qualification_criteria="Highest batting average in home & away matches, min 200 runs",
+        sponsor="Terry Bond", effective_from_season="1994-95", saved_report_id=rid)
+    cur = definitions.current_version(d["versions"])
+    assert cur["qualification_criteria"].startswith("Highest batting average")
+    assert cur["sponsor"] == "Terry Bond"
+    assert cur["effective_from_season"] == "1994-95"
+    assert cur["saved_report_id"] == str(rid)
+    # Edit-in-place can clear the report link / change criteria without a new version.
+    rid2 = conn.execute(text(
+        "INSERT INTO saved_report(workspace_id, name, report, created_by) "
+        "VALUES (:w,'Bowling Average','bowling_average',:by) RETURNING id"),
+        {"w": wid, "by": ACTOR}).scalar_one()
+    definitions.correct_version(conn, wid, ACTOR, UUID(cur["id"]), saved_report_id=rid2)
+    cur2 = definitions.current_version(definitions.get_definition(conn, UUID(d["id"]))["versions"])
+    assert cur2["saved_report_id"] == str(rid2)
+    assert len(definitions.get_definition(conn, UUID(d["id"]))["versions"]) == 1  # no new version
