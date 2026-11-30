@@ -96,7 +96,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-lg font-semibold">Organisation Trophy Cabinet</h2>
-            <p className="text-sm text-muted">
+            <p className="text-sm text-muted-foreground">
               {organisationName ? `${organisationName} — ` : ""}current, historical and renamed awards.
             </p>
           </div>
@@ -121,7 +121,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-muted">
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
           <input type="checkbox" checked={includePredecessors}
             onChange={(e) => setIncludePredecessors(e.target.checked)} />
           Include predecessor clubs (merged / amalgamated)
@@ -133,7 +133,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
           {[["cabinet", "Trophy Cabinet"], ["trophy_room", "Trophy Room"], ["most_decorated", "Most Decorated"],
             ["season", "By Season"], ["historical_timeline", "Timeline"]].map(([v, l]) => (
             <button key={v} onClick={() => setView(v)}
-              className={`rounded px-2 py-1 text-xs ${view === v ? "bg-brand text-brand-foreground" : "bg-muted/30 text-muted"}`}>
+              className={`rounded px-2 py-1 text-xs ${view === v ? "bg-brand text-brand-foreground" : "bg-muted/30 text-muted-foreground"}`}>
               {l}
             </button>
           ))}
@@ -150,9 +150,9 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
         )}
 
         {view === "cabinet" && (trophies === null ? (
-          <p className="text-sm text-muted">Loading…</p>
+          <p className="text-sm text-muted-foreground">Loading…</p>
         ) : trophies.length === 0 ? (
-          <p className="text-sm text-muted">
+          <p className="text-sm text-muted-foreground">
             No awards configured yet.{canDefine ? " Use “Manage Awards” to add the first one." : ""}
           </p>
         ) : (
@@ -168,7 +168,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
                       {t.status === "retired" && <Badge variant="muted">Retired</Badge>}
                     </div>
                     {t.design?.authenticity && (
-                      <p className="text-[10px] text-muted">{t.design.authenticity}</p>
+                      <p className="text-[10px] text-muted-foreground">{t.design.authenticity}</p>
                     )}
                   </div>
                 </div>
@@ -176,7 +176,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
                   <p className="mt-0.5 text-xs text-brand">Predecessor club: {t.organisation_name}</p>
                 )}
                 {t.renamed && (
-                  <p className="mt-0.5 text-xs text-muted">
+                  <p className="mt-0.5 text-xs text-muted-foreground">
                     formerly {t.historical_names.filter((n) => n !== t.current_name).join(", ")}
                   </p>
                 )}
@@ -185,7 +185,7 @@ export function OrganisationTrophyCabinet({ organisationId, organisationName }:
                   <Badge variant="muted">{t.presentation_count} recorded</Badge>
                 </div>
                 {t.latest && (
-                  <p className="mt-2 text-xs text-muted">
+                  <p className="mt-2 text-xs text-muted-foreground">
                     Latest {t.latest.presentation_year ?? t.latest.season_label ?? ""}:{" "}
                     {t.latest.presentation_status === "presented"
                       ? (t.latest.recipients.filter(Boolean).join(" & ") || "—")
@@ -409,12 +409,12 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
 
         <div className="rounded-lg border border-border p-3 space-y-2">
           <p className="text-sm font-medium">Trophy designs</p>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             Seed the representative placeholder design library (four distinct options per category).
             These are placeholders — professional artwork and actual photographs remain outstanding.
           </p>
           {coverage && (
-            <p className="text-xs text-muted">
+            <p className="text-xs text-muted-foreground">
               Coverage: {coverage.all_categories_meet_minimum ? "every category has ≥4 designs" : "incomplete"}
               {coverage.professional_artwork_outstanding ? " · real artwork outstanding" : ""}
             </p>
@@ -426,14 +426,14 @@ function ManageAwardsModal({ w, organisationId, canDesign, onClose }:
 
         <div className="space-y-2">
           <p className="text-sm font-medium">Existing awards ({defs.length})</p>
-          {defs.length === 0 && <p className="text-sm text-muted">None yet.</p>}
+          {defs.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
           {defs.map((d) => (
             <div key={d.id} className="flex items-center justify-between gap-2 rounded border border-border p-2">
               <div>
                 <span className="font-medium">{d.current_name}</span>
-                {awardSpan(d) && <span className="ml-2 text-xs tabular-nums text-muted">{awardSpan(d)}</span>}
+                {awardSpan(d) && <span className="ml-2 text-xs tabular-nums text-muted-foreground">{awardSpan(d)}</span>}
                 {d.versions.length > 1 && (
-                  <span className="ml-1 text-xs text-muted">({d.versions.length} versions)</span>
+                  <span className="ml-1 text-xs text-muted-foreground">({d.versions.length} versions)</span>
                 )}
                 {d.status === "retired" && <Badge variant="muted" className="ml-2">Retired</Badge>}
               </div>
@@ -531,7 +531,7 @@ function OrgImageSection({ w, organisationId }: { w: string; organisationId: str
   return (
     <div className="rounded-lg border border-border p-3 space-y-2">
       <p className="text-sm font-medium">Organisation trophy image</p>
-      <p className="text-xs text-muted">
+      <p className="text-xs text-muted-foreground">
         One house image for this club. Any award or premiership with no image of its own shows it, ahead of
         a placeholder. Award-specific and per-period images always take precedence.
       </p>
@@ -539,7 +539,7 @@ function OrgImageSection({ w, organisationId }: { w: string; organisationId: str
         <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-muted/30">
           {url
             ? <img src={url} alt="" className="h-full w-full object-cover" />
-            : <div className="flex h-full w-full items-center justify-center text-[9px] text-muted">none</div>}
+            : <div className="flex h-full w-full items-center justify-center text-[9px] text-muted-foreground">none</div>}
         </div>
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
         <Button variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}>
@@ -604,12 +604,12 @@ function PeriodStylesSection({ w, def }: { w: string; def: AwardDefinition }) {
   return (
     <div className="rounded-lg border border-border p-3 space-y-2">
       <p className="text-sm font-medium">Trophy style by period</p>
-      <p className="text-xs text-muted">
+      <p className="text-xs text-muted-foreground">
         Upload a different image per era; a winner's year shows the image for its period, and periods with
         no image fall back to the placeholder.
       </p>
       {pds === null ? (
-        <p className="text-xs text-muted">Loading…</p>
+        <p className="text-xs text-muted-foreground">Loading…</p>
       ) : pds.length === 0 ? (
         <Button variant="outline" onClick={seed}>Add the default periods</Button>
       ) : (
@@ -619,11 +619,11 @@ function PeriodStylesSection({ w, def }: { w: string; def: AwardDefinition }) {
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded bg-muted/30">
                 {pd.has_image && pd.asset && urls[pd.asset.id]
                   ? <img src={urls[pd.asset.id]} alt="" className="h-full w-full object-cover" />
-                  : <div className="flex h-full w-full items-center justify-center text-[9px] text-muted">placeholder</div>}
+                  : <div className="flex h-full w-full items-center justify-center text-[9px] text-muted-foreground">placeholder</div>}
               </div>
               <div className="min-w-0 flex-1">
                 <span className="text-sm font-medium">{pd.period.name}</span>
-                <span className="ml-1 text-xs tabular-nums text-muted">{rangeLabel(pd.period)}</span>
+                <span className="ml-1 text-xs tabular-nums text-muted-foreground">{rangeLabel(pd.period)}</span>
               </div>
               <input ref={(el) => { fileRefs.current[pd.period.id] = el; }} type="file" accept="image/*" className="hidden"
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(pd.period.id, f); }} />
@@ -707,6 +707,12 @@ function EditAwardModal({ w, def, reports, canDesign, onClose, onDone }:
           <Textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} rows={2}
             placeholder="e.g. Highest batting average in home &amp; away matches, min 200 runs" />
         </Field>
+        {statistical && (
+          <p className="-mt-1 text-xs text-muted-foreground">
+            This is a description only. To fill winners automatically, link a saved statistical report below
+            — the typed criteria doesn't drive the calculation.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Field label="Sponsor (optional)">
             <Input value={sponsor} onChange={(e) => setSponsor(e.target.value)} /></Field>
@@ -733,7 +739,7 @@ function EditAwardModal({ w, def, reports, canDesign, onClose, onDone }:
           </Field>
         )}
         {statistical && reports.length === 0 && (
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             No saved reports yet — build the ranking in Statistics (e.g. batting average, home &amp; away,
             min 200 runs), save it, then come back and link it here.
           </p>
@@ -745,7 +751,7 @@ function EditAwardModal({ w, def, reports, canDesign, onClose, onDone }:
             <Input value={gradeScope} onChange={(e) => setGradeScope(e.target.value)} placeholder="e.g. A Grade" /></Field>
         </div>
         {canDesign && <PeriodStylesSection w={w} def={def} />}
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted-foreground">
           Edits the award's current era in place. To change the name for a new era, use Rename instead.
         </p>
         <div className="flex justify-end gap-2 pt-1">
@@ -842,12 +848,12 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
 
   return (
     <Modal open title={def?.current_name ?? "Trophy"} onClose={onClose}>
-      {!def ? <p className="text-sm text-muted">Loading…</p> : (
+      {!def ? <p className="text-sm text-muted-foreground">Loading…</p> : (
         <div className="space-y-4">
           {def.versions.length > 1 && (
             <div>
               <p className="text-sm font-medium">Historical names</p>
-              <ul className="mt-1 space-y-0.5 text-sm text-muted">
+              <ul className="mt-1 space-y-0.5 text-sm text-muted-foreground">
                 {def.versions.map((v) => (
                   <li key={v.id}>
                     {v.official_name}
@@ -872,7 +878,7 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
               {cands && (
                 <div className="space-y-1">
                   {cands.message && <p className="text-xs text-warning">{cands.message}</p>}
-                  {cands.note && <p className="text-[11px] text-muted">{cands.note}</p>}
+                  {cands.note && <p className="text-[11px] text-muted-foreground">{cands.note}</p>}
                   {cands.candidates.map((c) => (
                     <div key={c.rank} className="flex items-center justify-between gap-2 text-sm">
                       <span>{c.rank}. {c.name ?? "—"} {c.value != null ? `(${String(c.value)})` : ""}
@@ -883,7 +889,7 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
                     </div>
                   ))}
                   {cands.candidates.length === 0 && !cands.message && (
-                    <p className="text-xs text-muted">No qualifying candidates from the available data.</p>
+                    <p className="text-xs text-muted-foreground">No qualifying candidates from the available data.</p>
                   )}
                 </div>
               )}
@@ -899,10 +905,10 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
             {canRecord && <Button onClick={() => onAddWinner(def.id)}>Add winner</Button>}
           </div>
           {def.presentations.length === 0 ? (
-            <p className="text-sm text-muted">No recipients recorded yet.</p>
+            <p className="text-sm text-muted-foreground">No recipients recorded yet.</p>
           ) : (
             <table className="w-full text-sm">
-              <thead className="text-left text-muted">
+              <thead className="text-left text-muted-foreground">
                 <tr><th className="py-1"></th><th>Year</th><th>Award name</th><th>Recipient(s)</th><th>Status</th>{canEdit && <th></th>}</tr>
               </thead>
               <tbody>
@@ -914,7 +920,7 @@ function TrophyDetailModal({ w, definitionId, canRecord, canApprove, canEdit, ca
                     <td>
                       {p.presentation_status === "presented"
                         ? (p.recipients.map((r) => r.name).filter(Boolean).join(" & ") || "—")
-                        : <span className="text-muted">{p.presentation_status.replace("_", " ")}</span>}
+                        : <span className="text-muted-foreground">{p.presentation_status.replace("_", " ")}</span>}
                     </td>
                     <td><Badge variant={p.verification_status === "verified" ? "success" : "muted"}>
                       {p.verification_status}</Badge></td>
@@ -1000,24 +1006,24 @@ function AllSeasonsPanel({ w, definitionId, canApprove, onConfirmed }:
           {data ? "Recalculate" : "Calculate all seasons"}
         </Button>
       </div>
-      <p className="text-xs text-muted">
+      <p className="text-xs text-muted-foreground">
         Suggests a winner for each season in the award's range from its linked report. Nothing is official
         until you confirm; seasons already recorded are shown but never re-recorded.
       </p>
       {data && (
         <>
           {data.message && <p className="text-xs text-warning">{data.message}</p>}
-          {data.note && <p className="text-[11px] text-muted">{data.note}</p>}
+          {data.note && <p className="text-[11px] text-muted-foreground">{data.note}</p>}
           {data.season_scoped === false && (
             <p className="text-xs text-warning">This report is not season-scoped — every season shows the
               same ranking. Link a season-aware report before confirming.</p>
           )}
           {(data.seasons ?? []).length === 0 && !data.message && (
-            <p className="text-xs text-muted">No seasons found in this award's range.</p>
+            <p className="text-xs text-muted-foreground">No seasons found in this award's range.</p>
           )}
           {(data.seasons ?? []).length > 0 && (
             <table className="w-full text-sm">
-              <thead className="text-left text-muted">
+              <thead className="text-left text-muted-foreground">
                 <tr><th className="py-1 w-6"></th><th>Season</th><th>Suggested winner</th><th>Status</th></tr>
               </thead>
               <tbody>
@@ -1036,12 +1042,12 @@ function AllSeasonsPanel({ w, definitionId, canApprove, onConfirmed }:
                         {s.top
                           ? <>{s.top.name ?? "—"}{s.top.value != null ? ` (${String(s.top.value)})` : ""}
                               {s.top.qualified === false && <span className="ml-1 text-xs text-warning">unqualified</span>}</>
-                          : <span className="text-muted">no candidate</span>}
+                          : <span className="text-muted-foreground">no candidate</span>}
                       </td>
                       <td>
                         {s.already_recorded
                           ? <Badge variant="success">Recorded{s.recorded_winners.length ? `: ${s.recorded_winners.join(", ")}` : ""}</Badge>
-                          : <span className="text-xs text-muted">not recorded</span>}
+                          : <span className="text-xs text-muted-foreground">not recorded</span>}
                       </td>
                     </tr>
                   );
@@ -1287,7 +1293,7 @@ function AddAwardWinnerModal({ w, organisationId, preselectDefinitionId, onClose
         </div>
 
         {versionHint && (
-          <p className={`text-xs ${needVersionChoice ? "text-warning" : "text-muted"}`}>{versionHint}</p>
+          <p className={`text-xs ${needVersionChoice ? "text-warning" : "text-muted-foreground"}`}>{versionHint}</p>
         )}
         {needVersionChoice && selectedDef && (
           <Field label="Applicable historical version">
@@ -1365,7 +1371,7 @@ function AddAwardWinnerModal({ w, organisationId, preselectDefinitionId, onClose
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block space-y-1">
-      <span className="text-sm text-muted">{label}</span>
+      <span className="text-sm text-muted-foreground">{label}</span>
       {children}
     </label>
   );
@@ -1428,7 +1434,7 @@ function RecipientRow({ w, draft, isFirst, onChange, onRemove }:
       <Select value={draft.recipient_type} onChange={(e) => onChange({ ...draft, recipient_type: e.target.value })}>
         {RECIPIENT_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </Select>
-      {!isFirst && <span className="text-xs text-muted">Joint recipient</span>}
+      {!isFirst && <span className="text-xs text-muted-foreground">Joint recipient</span>}
     </div>
   );
 }
@@ -1464,12 +1470,12 @@ function IntegrateRecognitionModal({ w, organisationId, onClose }:
   return (
     <Modal open title="Integrate existing recognition" onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted-foreground">
           Link existing recognition records to a configured award — once, without re-entering them. The
           original record is preserved and is never marked verified automatically.
         </p>
         {rows.length === 0 ? (
-          <p className="text-sm text-muted">No unlinked recognition records to integrate.</p>
+          <p className="text-sm text-muted-foreground">No unlinked recognition records to integrate.</p>
         ) : rows.map((r) => (
           <div key={r.id} className="rounded border border-border p-2 space-y-2">
             <div className="text-sm">
@@ -1543,7 +1549,7 @@ function HistoricalEntryModal({ w, organisationId, onClose }:
   return (
     <Modal open title="Historical Award Entry" onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted-foreground">
           Enter an honour board across seasons. Preview checks each row for duplicates and unresolved
           recipients before anything is saved.
         </p>
@@ -1570,7 +1576,7 @@ function HistoricalEntryModal({ w, organisationId, onClose }:
                 {pv && (
                   <div className="col-span-4 -mt-1 text-xs">
                     <Badge variant={STATUS_BADGE[pv.status] ?? "muted"}>{pv.status}</Badge>
-                    <span className="ml-2 text-muted">{pv.message}</span>
+                    <span className="ml-2 text-muted-foreground">{pv.message}</span>
                   </div>
                 )}
               </div>
@@ -1598,9 +1604,9 @@ function PublicExportModal({ w, organisationId, onClose }:
   }, [w, organisationId]);
   return (
     <Modal open title="Public export preview" onClose={onClose}>
-      {!data ? <p className="text-sm text-muted">Loading…</p> : (
+      {!data ? <p className="text-sm text-muted-foreground">Loading…</p> : (
         <div className="space-y-2 text-sm">
-          <p className="text-xs text-muted">{data.note}</p>
+          <p className="text-xs text-muted-foreground">{data.note}</p>
           <p>{data.trophy_count} award{data.trophy_count === 1 ? "" : "s"} with public winners ·
             {" "}{data.premiership_count} premierships eligible for publishing.</p>
           {data.trophy_count === 0 && (
@@ -1612,11 +1618,11 @@ function PublicExportModal({ w, organisationId, onClose }:
             {data.trophies.map((t, i) => (
               <li key={i} className="border-b border-border py-1">
                 <span className="font-medium">{t.current_name}</span>
-                <span className="ml-2 text-xs text-muted">{t.honour_board.length} public winner(s)</span>
+                <span className="ml-2 text-xs text-muted-foreground">{t.honour_board.length} public winner(s)</span>
               </li>
             ))}
           </ul>
-          <p className="text-[11px] text-muted">Publishing to the website is a separate, manually-approved
+          <p className="text-[11px] text-muted-foreground">Publishing to the website is a separate, manually-approved
             step — nothing is published from here.</p>
         </div>
       )}
@@ -1656,14 +1662,14 @@ function HeritageBlock({ w, definitionId, story, canHeritage, onSaved }:
         <div className="space-y-2">
           <Input placeholder="Brief (cabinet caption)" value={brief} onChange={(e) => setBrief(e.target.value)} />
           <Textarea placeholder="Extended story" rows={3} value={extended} onChange={(e) => setExtended(e.target.value)} />
-          <p className="text-[11px] text-muted">Saved as a draft (unverified). Do not record unknown facts.</p>
+          <p className="text-[11px] text-muted-foreground">Saved as a draft (unverified). Do not record unknown facts.</p>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
             <Button disabled={busy} onClick={save}>Save</Button>
           </div>
         </div>
       ) : hasStory ? (
-        <div className="text-sm text-muted">
+        <div className="text-sm text-muted-foreground">
           {story?.commemorated_person && (
             <p className="text-xs">In honour of <span className="font-medium">{story.commemorated_person}</span></p>
           )}
@@ -1671,7 +1677,7 @@ function HeritageBlock({ w, definitionId, story, canHeritage, onSaved }:
           {story?.extended_story && <p className="mt-1 text-xs">{story.extended_story}</p>}
         </div>
       ) : (
-        <p className="text-xs text-muted">No story recorded.</p>
+        <p className="text-xs text-muted-foreground">No story recorded.</p>
       )}
     </div>
   );
@@ -1686,9 +1692,9 @@ function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
     setData(null);
     api.awardsView(w, organisationId, mode, includePredecessors).then(setData).catch(() => setData(null));
   }, [w, organisationId, mode, includePredecessors]);
-  if (!data) return <p className="text-sm text-muted">Loading…</p>;
+  if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (mode === "most_decorated" || mode === "player") {
-    if (!data.rows?.length) return <p className="text-sm text-muted">No recipients recorded.</p>;
+    if (!data.rows?.length) return <p className="text-sm text-muted-foreground">No recipients recorded.</p>;
     return (
       <ol className="space-y-1 text-sm">
         {data.rows.map((r, i) => (
@@ -1700,26 +1706,26 @@ function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
     );
   }
   if (mode === "season") {
-    if (!data.seasons?.length) return <p className="text-sm text-muted">No seasons recorded.</p>;
+    if (!data.seasons?.length) return <p className="text-sm text-muted-foreground">No seasons recorded.</p>;
     return (
       <div className="space-y-2 text-sm">
         {data.seasons.map((s) => (
           <div key={s.season} className="border-b border-border pb-1">
             <p className="font-medium">{s.season}</p>
             {s.winners.map((wn, i) => (
-              <p key={i} className="text-xs text-muted">{wn.award_name} — {wn.recipients.filter(Boolean).join(" & ") || "—"}</p>
+              <p key={i} className="text-xs text-muted-foreground">{wn.award_name} — {wn.recipients.filter(Boolean).join(" & ") || "—"}</p>
             ))}
           </div>
         ))}
       </div>
     );
   }
-  if (!data.events?.length) return <p className="text-sm text-muted">No events recorded.</p>;
+  if (!data.events?.length) return <p className="text-sm text-muted-foreground">No events recorded.</p>;
   return (
     <ul className="space-y-1 text-sm">
       {data.events.map((e, i) => (
         <li key={i} className="flex gap-2 border-b border-border py-1">
-          <span className="w-12 text-muted">{e.presentation_year ?? e.season_label ?? "—"}</span>
+          <span className="w-12 text-muted-foreground">{e.presentation_year ?? e.season_label ?? "—"}</span>
           <span>{e.award_name} — {e.recipients.filter(Boolean).join(" & ") || "—"}</span>
         </li>
       ))}
@@ -1839,8 +1845,8 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
     return out;
   }, [trophies, organisationName, organisationId]);
 
-  if (trophies === null) return <p className="text-sm text-muted">Loading…</p>;
-  if (trophies.length === 0) return <p className="text-sm text-muted">No awards to display yet.</p>;
+  if (trophies === null) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (trophies.length === 0) return <p className="text-sm text-muted-foreground">No awards to display yet.</p>;
 
   return (
     <div style={{
@@ -1908,7 +1914,7 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
           </div>
         )}
       </div>
-      <p className="mt-2 text-center text-xs text-muted">
+      <p className="mt-2 text-center text-xs" style={{ color: "rgba(244,234,208,.78)" }}>
         Tap any trophy for its honour board. Trophies show their uploaded photo where one exists, otherwise a placeholder.
       </p>
     </div>
@@ -1955,7 +1961,7 @@ function PremiershipCabinetSection({ w, organisationId, canDesign }:
   return (
     <div className="border-t border-border pt-3">
       <h3 className="text-sm font-semibold">Premiership Cabinet</h3>
-      <p className="text-xs text-muted">
+      <p className="text-xs text-muted-foreground">
         {data.premiership_count} premiership{data.premiership_count === 1 ? "" : "s"}, grouped by competition &amp; grade.
       </p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -1974,7 +1980,7 @@ function PremiershipCabinetSection({ w, organisationId, canDesign }:
                   <span className="text-sm font-medium">
                     {[g.competition_name, g.grade_name].filter(Boolean).join(" · ") || "Premierships"}
                   </span>
-                  <p className="text-xs text-muted">{g.count} premiership{g.count === 1 ? "" : "s"}</p>
+                  <p className="text-xs text-muted-foreground">{g.count} premiership{g.count === 1 ? "" : "s"}</p>
                 </div>
                 {canDesign && (
                   <div className="flex shrink-0 flex-col items-end gap-1">
@@ -2068,7 +2074,7 @@ function ServiceLeadershipSection({ w, organisationId }: { w: string; organisati
   return (
     <div className="border-t border-border pt-3">
       <h3 className="text-sm font-semibold">Office Bearers &amp; Service</h3>
-      <p className="text-xs text-muted">Appointed roles — recognised separately; never counted as award wins.</p>
+      <p className="text-xs text-muted-foreground">Appointed roles — recognised separately; never counted as award wins.</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         {byRole.map(({ role, holders }) => (
           <div key={role} className="rounded-lg border border-border p-3">
@@ -2077,7 +2083,7 @@ function ServiceLeadershipSection({ w, organisationId }: { w: string; organisati
               {holders.map((h) => (
                 <li key={h.person} className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
                   <span className="font-medium">{h.person}</span>
-                  {h.seasons && <span className="text-xs tabular-nums text-muted">{h.seasons}</span>}
+                  {h.seasons && <span className="text-xs tabular-nums text-muted-foreground">{h.seasons}</span>}
                 </li>
               ))}
             </ul>
