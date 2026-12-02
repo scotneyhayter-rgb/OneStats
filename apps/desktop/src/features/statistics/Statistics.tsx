@@ -50,6 +50,7 @@ export function Statistics() {
   const [report, setReport] = useState("batting");   // the active genre tab
   const [cat, setCat] = useState<Catalogue | null>(null);
   const [reportId, setReportId] = useState("");        // the specific report within the genre
+  const [reportFilter, setReportFilter] = useState(""); // live search over the genre's report list
   const [data, setData] = useState<StatReport | null>(null);
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [competitionId, setCompetitionId] = useState("");
@@ -201,6 +202,13 @@ export function Statistics() {
       .flatMap((c) => c.reports)
       .filter((r) => r.id !== "capt_compare");   // a compare tool, not a leaderboard
   }, [cat, report]);
+  // Live-filtered view of the genre's reports (by name or description), so a long genre is searchable.
+  const filteredGenreReports = useMemo<CatalogueReport[]>(() => {
+    const q = reportFilter.trim().toLowerCase();
+    if (!q) return genreReports;
+    return genreReports.filter((r) =>
+      r.name.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q));
+  }, [genreReports, reportFilter]);
   // Default to the genre's first report (its primary leaderboard) and keep the pick within the genre.
   useEffect(() => {
     if (genreReports.length === 0) return;
@@ -355,7 +363,7 @@ export function Statistics() {
 
         <div className="flex flex-wrap items-center gap-2">
           {REPORTS.map((r) => (
-            <button key={r.key} type="button" onClick={() => { setReport(r.key); setSortKey(null); }}
+            <button key={r.key} type="button" onClick={() => { setReport(r.key); setSortKey(null); setReportFilter(""); }}
               className={`rounded-[var(--radius-app)] border px-3 py-1.5 text-sm transition-colors ${
                 report === r.key ? "border-brand bg-brand/10 font-medium text-brand shadow-sm" : "border-border text-muted-foreground hover:border-brand/40 hover:text-foreground"}`}>
               {r.label}
@@ -364,16 +372,34 @@ export function Statistics() {
         </div>
 
         {genreReports.length > 1 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs text-muted-foreground">{REPORTS.find((r) => r.key === report)?.label} reports:</span>
-            {genreReports.map((r) => (
-              <button key={r.id} type="button" title={r.description}
-                onClick={() => { setReportId(r.id); setSortKey(null); }}
-                className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                  (reportId || genreReports[0]?.id) === r.id ? "border-brand bg-brand/10 font-medium text-brand" : "border-border text-muted-foreground hover:border-brand/60 hover:bg-muted"}`}>
-                {r.name}
-              </button>
-            ))}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">{REPORTS.find((r) => r.key === report)?.label} reports</span>
+              <div className="relative">
+                <Input value={reportFilter} onChange={(e) => setReportFilter(e.target.value)}
+                  placeholder="Filter reports…" className="h-7 w-52 pr-6 text-xs" />
+                {reportFilter && (
+                  <button type="button" aria-label="Clear filter" onClick={() => setReportFilter("")}
+                    className="absolute inset-y-0 right-1 flex items-center text-muted-foreground hover:text-foreground">×</button>
+                )}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {reportFilter ? `${filteredGenreReports.length} of ${genreReports.length}` : `${genreReports.length} reports`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {filteredGenreReports.map((r) => (
+                <button key={r.id} type="button" title={r.description}
+                  onClick={() => { setReportId(r.id); setSortKey(null); }}
+                  className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                    (reportId || genreReports[0]?.id) === r.id ? "border-brand bg-brand/10 font-medium text-brand" : "border-border text-muted-foreground hover:border-brand/60 hover:bg-muted"}`}>
+                  {r.name}
+                </button>
+              ))}
+              {filteredGenreReports.length === 0 && (
+                <span className="text-xs text-muted-foreground">No reports match “{reportFilter}”.</span>
+              )}
+            </div>
           </div>
         )}
 
