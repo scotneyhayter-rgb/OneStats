@@ -1162,6 +1162,17 @@ function EditWinnerModal({ w, presentation, versions, onClose, onSaved }:
           recipient_type: r.recipient_type, role: r.role }))
       : [{ person: null, recipient_type: "player", role: "recipient" }]);
   const [busy, setBusy] = useState(false);
+  const [seasonOptions, setSeasonOptions] = useState<string[]>([]);
+  useEffect(() => { api.statsUsedSeasons(w).then(setSeasonOptions).catch(() => setSeasonOptions([])); }, [w]);
+  const sortedSeasons = useMemo(() => [...seasonOptions].sort().reverse(), [seasonOptions]);
+  const yearOptions = useMemo(() => {
+    const starts = seasonOptions.map((s) => parseInt(s.slice(0, 4), 10)).filter((n) => !Number.isNaN(n));
+    const max = new Date().getFullYear();
+    const min = starts.length ? Math.min(...starts) : max - 50;
+    const out: number[] = [];
+    for (let y = max; y >= min; y--) out.push(y);
+    return out;
+  }, [seasonOptions]);
   const withPresented = status === "presented";
 
   const save = async () => {
@@ -1194,10 +1205,18 @@ function EditWinnerModal({ w, presentation, versions, onClose, onSaved }:
     <Modal open title="Edit winner" onClose={onClose}>
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Presentation year"><Input type="number" value={year}
-            onChange={(e) => setYear(e.target.value)} placeholder="e.g. 2015" /></Field>
-          <Field label="Season (optional)"><Input value={seasonLabel}
-            onChange={(e) => setSeasonLabel(e.target.value)} placeholder="e.g. 2014/15" /></Field>
+          <Field label="Presentation year">
+            <Select value={year} onChange={(e) => setYear(e.target.value)}>
+              <option value="">— none —</option>
+              {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
+            </Select>
+          </Field>
+          <Field label="Season (optional)">
+            <Select value={seasonLabel} onChange={(e) => setSeasonLabel(e.target.value)}>
+              <option value="">— none —</option>
+              {sortedSeasons.map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </Field>
         </div>
         {versions.length > 1 && (
           <Field label="Historical version (name for this year)">
@@ -1289,10 +1308,24 @@ function AddAwardWinnerModal({ w, organisationId, preselectDefinitionId, onClose
   const [versionHint, setVersionHint] = useState<string | null>(null);
   const [needVersionChoice, setNeedVersionChoice] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [seasonOptions, setSeasonOptions] = useState<string[]>([]);
 
   useEffect(() => {
     api.awardsDefinitions(w, organisationId, false).then(setDefs).catch((e) => toast.error(msg(e)));
+    api.statsUsedSeasons(w).then(setSeasonOptions).catch(() => setSeasonOptions([]));
   }, [w, organisationId]);
+
+  // Seasons the club actually has (reused from the stats engine), newest first, plus a year range derived
+  // from them — so the year/season fields are pickers rather than free text.
+  const sortedSeasons = useMemo(() => [...seasonOptions].sort().reverse(), [seasonOptions]);
+  const yearOptions = useMemo(() => {
+    const starts = seasonOptions.map((s) => parseInt(s.slice(0, 4), 10)).filter((n) => !Number.isNaN(n));
+    const max = new Date().getFullYear();
+    const min = starts.length ? Math.min(...starts) : max - 50;
+    const out: number[] = [];
+    for (let y = max; y >= min; y--) out.push(y);
+    return out;
+  }, [seasonOptions]);
 
   const selectedDef = useMemo(() => defs.find((d) => d.id === definitionId), [defs, definitionId]);
 
@@ -1360,10 +1393,18 @@ function AddAwardWinnerModal({ w, organisationId, preselectDefinitionId, onClose
         </Field>
 
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Presentation year"><Input type="number" value={year}
-            onChange={(e) => setYear(e.target.value)} placeholder="e.g. 2015" /></Field>
-          <Field label="Season (optional)"><Input value={seasonLabel}
-            onChange={(e) => setSeasonLabel(e.target.value)} placeholder="e.g. 2014/15" /></Field>
+          <Field label="Presentation year">
+            <Select value={year} onChange={(e) => setYear(e.target.value)}>
+              <option value="">— none —</option>
+              {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
+            </Select>
+          </Field>
+          <Field label="Season (optional)">
+            <Select value={seasonLabel} onChange={(e) => setSeasonLabel(e.target.value)}>
+              <option value="">— none —</option>
+              {sortedSeasons.map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </Field>
         </div>
 
         {versionHint && (
@@ -1487,14 +1528,14 @@ function RecipientRow({ w, draft, isFirst, onChange, onRemove }:
             <Input placeholder="Search person…" value={query}
               onFocus={() => setOpen(true)} onChange={(e) => { setQuery(e.target.value); setOpen(true); }} />
             {open && query.trim().length >= 2 && (
-              <div className="absolute z-10 mt-1 w-full rounded border border-border bg-surface shadow">
+              <div className="absolute left-0 top-full z-30 mt-1 max-h-56 w-full overflow-auto rounded-md border border-border bg-surface shadow-lg">
                 {results.map((p) => (
-                  <button key={p.id} className="block w-full px-2 py-1 text-left text-sm hover:bg-muted/20"
+                  <button key={p.id} className="block w-full px-3 py-2 text-left text-sm hover:bg-muted/30"
                     onClick={() => { onChange({ ...draft, person: p }); setOpen(false); setQuery(""); }}>
                     {p.display_name}
                   </button>
                 ))}
-                <button className="block w-full px-2 py-1 text-left text-sm text-brand hover:bg-muted/20"
+                <button className="block w-full border-t border-border px-3 py-2 text-left text-sm text-brand hover:bg-muted/30"
                   onClick={createPerson}>+ Create “{query.trim()}” as a new person</button>
               </div>
             )}
@@ -1783,7 +1824,7 @@ function OrgViewPanel({ w, organisationId, mode, includePredecessors }:
     if (!data.seasons?.length) return <p className="text-sm text-muted-foreground">No seasons recorded.</p>;
     return (
       <div className="space-y-2 text-sm">
-        {data.seasons.map((s) => (
+        {[...data.seasons].sort((a, b) => a.season.localeCompare(b.season)).map((s) => (
           <div key={s.season} className="border-b border-border pb-1">
             <p className="font-medium">{s.season}</p>
             {s.winners.map((wn, i) => (
@@ -1932,7 +1973,7 @@ function TrophyRoomView({ w, organisationId, organisationName, trophies, onOpen 
             display: "grid", gap: 12, justifyItems: "center", padding: "6px 4px 0",
             gridTemplateColumns: "repeat(auto-fit,minmax(72px,1fr))",
           }}>
-            {prem.premierships.map((p) => (
+            {[...prem.premierships].sort((a, b) => (a.season_label ?? "").localeCompare(b.season_label ?? "")).map((p) => (
               <RoomPennant key={p.id} season={p.season_label} grade={p.grade_name}
                 team={p.winning_teams[0] ?? organisationName ?? ""} />
             ))}
@@ -2017,7 +2058,7 @@ function PremiershipCabinetSection({ w, organisationId, canDesign }:
                 )}
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
-                {g.seasons.map((s) => (
+                {[...g.seasons].sort((a, b) => (a.season_label ?? "").localeCompare(b.season_label ?? "")).map((s) => (
                   <Badge key={s.premiership_id} variant="muted">
                     {s.season_label ?? "?"}{s.shared ? " (shared)" : ""}
                   </Badge>
