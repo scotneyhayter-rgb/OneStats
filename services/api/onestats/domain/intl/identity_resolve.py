@@ -21,7 +21,6 @@ Nothing here merges identities; ambiguity always becomes a review item in the ex
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text

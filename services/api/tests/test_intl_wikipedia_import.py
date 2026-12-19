@@ -84,8 +84,8 @@ def test_import_creates_unapproved_partial_draft_with_official_totals(conn):
 def test_reimport_is_idempotent_replaces_draft(conn):
     from sqlalchemy import text
     wid = _ws(conn, "WI IDEMPOTENT")
-    a = wi.import_partial_scorecard(conn, wid, ACTOR, card=_card(0), format="test",
-                                    source_ref="tour-1877#box0", official_status="recognised")
+    wi.import_partial_scorecard(conn, wid, ACTOR, card=_card(0), format="test",
+                                source_ref="tour-1877#box0", official_status="recognised")
     b = wi.import_partial_scorecard(conn, wid, ACTOR, card=_card(0), format="test",
                                     source_ref="tour-1877#box0", official_status="recognised")
     assert b["status"] == "updated"

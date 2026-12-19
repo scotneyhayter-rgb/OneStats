@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from onestats.domain.research import provenance, sources
 from onestats.domain.intl.wikipedia_scorecard import PartialScorecard
+from onestats.domain.research import provenance, sources
 
 # A bounded per-source base confidence for a Wikipedia-derived fact (a hint, not a claim of truth).
 BASE_CONFIDENCE = {"wikipedia": 0.5, "wikidata": 0.5, "trove": 0.45}

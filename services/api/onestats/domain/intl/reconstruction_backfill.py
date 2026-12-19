@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
@@ -250,5 +251,5 @@ def _mark_error(engine: Engine, workspace_id: UUID, fmt: str, message: str) -> N
             conn.execute(text("UPDATE intl_reconstruction_backfill SET last_error = :e, updated_at = now() "
                               "WHERE workspace_id = :w AND format = :f"),
                          {"e": message[:2000], "w": workspace_id, "f": fmt})
-    except Exception:  # noqa: BLE001 - never let error-logging mask the original failure
+    except Exception:  # noqa: BLE001, S110 - never let error-logging mask the original failure
         pass
