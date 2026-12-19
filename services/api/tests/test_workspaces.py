@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import create_engine, text
 
@@ -35,10 +37,14 @@ def _mk_user(conn, username):
 
 def test_create_and_duplicate_prevention(conn):
     actor = _mk_user(conn, "creator")
-    wid = workspaces.create_workspace(conn, "Rhymney/Moyston CC", "rmcc", "club", actor)
-    assert workspaces.get_workspace(conn, wid)["short_name"] == "rmcc"
+    # A unique short-name per run so the test is self-isolating: the shared dev DB already holds real
+    # workspaces (e.g. "rmcc"), and the transaction rollback does not remove that pre-existing data, so a
+    # hardcoded short-name would collide. CI's fresh DB passed regardless; this makes local runs agree.
+    sn = f"wk{uuid4().hex[:8]}"
+    wid = workspaces.create_workspace(conn, "Rhymney/Moyston CC", sn, "club", actor)
+    assert workspaces.get_workspace(conn, wid)["short_name"] == sn
     with pytest.raises(ValueError, match="duplicate_identifier"):
-        workspaces.create_workspace(conn, "Another", "RMCC", "club", actor)  # case-insensitive
+        workspaces.create_workspace(conn, "Another", sn.upper(), "club", actor)  # case-insensitive
     set_workspace(conn, wid)
     created = conn.execute(
         text("SELECT count(*) FROM audit_log WHERE action = 'workspace.create'")

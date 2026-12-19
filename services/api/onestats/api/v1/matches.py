@@ -11,13 +11,21 @@ from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from onestats.api.deps import RequestContext, SettingsDep, require_permission
 from onestats.db.session import get_engine
 from onestats.db.workspace import workspace_transaction
-from onestats.domain import match_formats, match_sources, matches, results, seasons, validation
+from onestats.domain import (
+    match_formats,
+    match_sources,
+    matches,
+    publishing,
+    results,
+    seasons,
+    validation,
+)
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/matches", tags=["matches"])
 
@@ -34,6 +42,10 @@ _VALUE_ERR_STATUS = {
     "winner_not_in_match": status.HTTP_409_CONFLICT,
     "toss_winner_not_in_match": status.HTTP_409_CONFLICT,
     "invalid_toss_decision": status.HTTP_400_BAD_REQUEST,
+    "invalid_official_role": status.HTTP_400_BAD_REQUEST,
+    "person_not_found": status.HTTP_404_NOT_FOUND,
+    "duplicate_official": status.HTTP_409_CONFLICT,
+    "official_not_found": status.HTTP_404_NOT_FOUND,
 }
 
 
@@ -165,6 +177,17 @@ def get_match(workspace_id: UUID, match_id: UUID, settings: SettingsDep, ctx: Ma
         d["season_warnings"] = seasons.season_warnings(conn, match_id)  # Phase 7.4
         d["validation"] = validation.match_validation(conn, match_id)   # Phase 7.1
         return _ids(d)
+
+
+@router.get("/{match_id}/scorecard.html")
+def scorecard_html(workspace_id: UUID, match_id: UUID, settings: SettingsDep, ctx: MatchCtx) -> Response:
+    """Self-contained, printable read-only scorecard page for a match — batting and bowling cards with
+    standard dismissal notation, extras, totals and result. Approved public data only."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        if matches.get_match(conn, match_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "match_not_found")
+        html = publishing.render_scorecard_html(conn, workspace_id, match_id)
+    return Response(content=html, media_type="text/html")
 
 
 @router.patch("/{match_id}")
@@ -359,6 +382,41 @@ def set_toss(workspace_id: UUID, match_id: UUID, body: TossSet, settings: Settin
             return _ids(matches.set_toss(
                 conn, workspace_id, str(ctx.user["id"]), match_id,
                 toss_winner_team_id=body.toss_winner_team_id, toss_decision=body.toss_decision))
+        except ValueError as exc:
+            raise _value_error(exc) from exc
+
+
+class OfficialAdd(BaseModel):
+    person_id: UUID
+    role: str = Field(pattern="^(umpire|scorer|tv_umpire|reserve_umpire|referee|other)$")
+    sort_order: int | None = Field(default=None, ge=1)
+    notes: str | None = None
+
+
+@router.get("/{match_id}/officials")
+def list_officials(workspace_id: UUID, match_id: UUID, settings: SettingsDep, ctx: MatchCtx) -> list[dict[str, Any]]:
+    """Umpires & scorers recorded for the match, each with the person's name."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return [_ids(r) for r in matches.list_officials(conn, match_id)]
+
+
+@router.post("/{match_id}/officials", status_code=status.HTTP_201_CREATED)
+def add_official(workspace_id: UUID, match_id: UUID, body: OfficialAdd, settings: SettingsDep, ctx: MatchCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            return matches.add_official(conn, workspace_id, str(ctx.user["id"]), match_id,
+                                        person_id=body.person_id, role=body.role,
+                                        sort_order=body.sort_order, notes=body.notes)
+        except ValueError as exc:
+            raise _value_error(exc) from exc
+
+
+@router.delete("/{match_id}/officials/{official_id}")
+def remove_official(workspace_id: UUID, match_id: UUID, official_id: UUID, settings: SettingsDep, ctx: MatchCtx) -> dict[str, Any]:
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        try:
+            matches.remove_official(conn, workspace_id, str(ctx.user["id"]), official_id)
+            return {"removed": str(official_id)}
         except ValueError as exc:
             raise _value_error(exc) from exc
 

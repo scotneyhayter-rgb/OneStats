@@ -73,7 +73,7 @@ def _build(conn, wid, *, classification="grand_final"):
     batting.create_entry(conn, wid, ACTOR, innings_id=i1, person_id=bat5, batting_position=5,
                          runs=20, balls_faced=18, dismissal_type="stumped", bowler_person_id=bowler, fielder_person_id=keeper)
     bowling.create_entry(conn, wid, ACTOR, innings_id=i1, person_id=bowler, legal_balls=30, maidens=1,
-                         runs_conceded=20, wickets=5)
+                         runs_conceded=20, wickets=5, hat_tricks=1)
     matches.set_result(conn, wid, ACTOR, mid, result_type="home_win", won_by_team_id=home)
     if classification:
         matches.set_classification(conn, wid, ACTOR, mid, classification=classification)
@@ -184,6 +184,7 @@ def test_bowling_engine(conn):
     x = _build(conn, wid)
     row = next(r for r in engine.bowling_leaders(conn, _f(wid), over_length=6) if r["subject_id"] == str(x["bowler"]))
     assert row["wickets"] == 5 and row["five_wkt_innings"] == 1 and row["best_match_wickets"] == 5
+    assert row["hat_tricks"] == 1  # the recorded hat-trick sums through the career aggregation
     assert row["average"] == 4.0 and row["economy"] == 4.0 and row["strike_rate"] == 6.0
 
 
@@ -300,6 +301,33 @@ def test_club_organisation_filter(conn):
     assert str(x["bat1"]) not in away_bats                               # not under the away club
     away_bowl = {r["subject_id"] for r in engine.bowling_leaders(conn, _f(wid, organisation_id=away_org))}
     assert str(x["bowler"]) in away_bowl                                 # away bowler under the away club
+
+
+def test_season_label_filter_scopes_by_year(conn):
+    """The 'Season (year)' filter scopes stats to a season label (e.g. 2019/20), so a year's figures are
+    isolated — the filter the Statistics screen and Report Catalogue use to filter by year."""
+    wid = _ws(conn, "SEASON YEAR")
+    cid = competitions.create_competition(conn, wid, ACTOR, name="League")
+    s1 = competitions.create_season(conn, wid, ACTOR, cid, label="2019/20")
+    s2 = competitions.create_season(conn, wid, ACTOR, cid, label="2020/21")
+    home, away = _team(conn, wid, "Home"), _team(conn, wid, "Away")
+    bat = _p(conn, wid, "Year Bat")
+
+    def _match(season_id, runs):
+        mid = matches.create_match(conn, wid, ACTOR, competition_id=cid, season_id=season_id)
+        matches.set_team(conn, wid, ACTOR, mid, team_id=home, is_home=True)
+        matches.set_team(conn, wid, ACTOR, mid, team_id=away, is_home=False)
+        i = inn.create_innings(conn, wid, ACTOR, match_id=mid, inns_number=1, batting_team_id=home, bowling_team_id=away)
+        batting.create_entry(conn, wid, ACTOR, innings_id=i, person_id=bat, batting_position=1,
+                             runs=runs, balls_faced=50, dismissal_type="not_out")
+        matches.set_approval(conn, wid, ACTOR, mid, status="approved")
+
+    _match(s1, 100)
+    _match(s2, 40)
+    by = lambda f: {r["subject_id"]: r for r in engine.batting_leaders(conn, f)}[str(bat)]
+    assert by(_f(wid))["runs"] == 140                          # all years combined
+    assert by(_f(wid, season_label="2019/20"))["runs"] == 100  # scoped to one year
+    assert by(_f(wid, season_label="2020/21"))["runs"] == 40
 
 
 def test_run_out_reconciliation(conn):

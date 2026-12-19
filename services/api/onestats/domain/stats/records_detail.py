@@ -32,6 +32,12 @@ def _scope(f: dict[str, Any], team_col: str | None = None) -> tuple[str, dict[st
         if f.get(key):
             clauses.append(f"{col} = :{key}")
             params[key] = f[key]
+    # Season filter by YEAR (label), e.g. "2026/27" across every competition — the "Season (year)" filter
+    # the Statistics screen / Report Catalogue use. Must be honoured here too (it was previously only
+    # applied by the leaderboard engine), or reports built on this scope silently ignore the year chip.
+    if f.get("season_label"):
+        clauses.append("m.season_id IN (SELECT id FROM season WHERE workspace_id = :w AND label = :season_label)")
+        params["season_label"] = f["season_label"]
     if team_col and f.get("organisation_id"):
         clauses.append(f"{team_col} IN (SELECT id FROM team WHERE organisation_id = :organisation_id)")
         params["organisation_id"] = f["organisation_id"]
@@ -50,7 +56,7 @@ def best_single_season(conn: Connection, f: dict[str, Any], *, discipline: str =
     """Highest single-season run (or wicket) aggregates across all players and seasons (all-time list)."""
     calc = "player_batting" if discipline == "batting" else "player_bowling"
     metric = "runs" if discipline == "batting" else "wickets"
-    where, params = _scope({k: v for k, v in f.items() if k != "season_id"})  # season is the grouping, not a filter
+    where, params = _scope({k: v for k, v in f.items() if k != "season_id"}, team_col="c.team_id")  # season is the grouping, not a filter
     params["cal"] = calc
     sql = (f"SELECT {_CANON} AS subject_id, s.label AS season, "
            f"       sum((c.metrics->>'{metric}')::int) AS value "
@@ -68,10 +74,10 @@ def best_single_season(conn: Connection, f: dict[str, Any], *, discipline: str =
 # --- individual innings / match records (from raw approved entries) -------------------------------
 
 def highest_individual_innings(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="i.batting_team_id")
     params["lim"] = limit
     sql = (f"SELECT {_CANON} AS sid, be.runs AS runs, be.balls_faced AS balls, be.dismissal_type AS dt, "
-           "       m.match_date AS d "
+           "       m.match_date AS d, i.match_id AS mid "
            "FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
            "JOIN person p ON p.id = be.person_id "
            f"WHERE be.person_id IS NOT NULL AND be.runs IS NOT NULL AND {where} "
@@ -82,13 +88,14 @@ def highest_individual_innings(conn: Connection, f: dict[str, Any], *, limit: in
         not_out = r["dt"] in ("not_out", "retired_not_out")
         out.append({"subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
                     "runs": int(r["runs"]), "not_out": not_out, "balls": r["balls"],
+                    "match_id": str(r["mid"]) if r["mid"] else None,
                     "match_date": r["d"].isoformat() if r["d"] else None})
     return out
 
 
 def most_runs_in_a_match(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
     """Highest runs by a player across all innings of a single match (from the per-match ledger)."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="c.team_id")
     params["lim"] = limit
     sql = (f"SELECT {_CANON} AS sid, max((c.metrics->>'match_runs')::int) AS runs "
            "FROM match_stat_contribution c JOIN match m ON m.id = c.match_id JOIN person p ON p.id = c.subject_id "
@@ -116,14 +123,16 @@ def best_bowling_in_match(conn: Connection, f: dict[str, Any], *, limit: int = 5
     names = _names(conn, f["workspace_id"])
     return [{"subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
              "wickets": int(r["wkts"] or 0), "runs": int(r["runs"]) if r["runs"] is not None else None,
+             "match_id": str(r["mid"]) if r["mid"] else None,
              "match_date": r["d"].isoformat() if r["d"] else None}
             for r in conn.execute(text(sql), params).mappings()]
 
 
 def most_expensive_innings(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="i.bowling_team_id")
     params["lim"] = limit
-    sql = (f"SELECT {_CANON} AS sid, be.runs_conceded AS runs, be.wickets AS wkts, m.match_date AS d "
+    sql = (f"SELECT {_CANON} AS sid, be.runs_conceded AS runs, be.wickets AS wkts, m.match_date AS d, "
+           "       i.match_id AS mid "
            "FROM bowling_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
            "JOIN person p ON p.id = be.person_id "
            f"WHERE be.person_id IS NOT NULL AND be.runs_conceded IS NOT NULL AND {where} "
@@ -131,14 +140,231 @@ def most_expensive_innings(conn: Connection, f: dict[str, Any], *, limit: int = 
     names = _names(conn, f["workspace_id"])
     return [{"subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
              "runs": int(r["runs"]), "wickets": r["wkts"],
+             "match_id": str(r["mid"]) if r["mid"] else None,
              "match_date": r["d"].isoformat() if r["d"] else None}
             for r in conn.execute(text(sql), params).mappings()]
+
+
+# Opposition = the specific TEAM fielded (t.short_name/t.name), NOT the parent club/organisation.
+# Falls back to the club name only if the team somehow has no name of its own, so the column is never
+# blank (team.name is NOT NULL in the schema, so this is a belt-and-braces guard for legacy data).
+_OPP_BAT = ("(SELECT coalesce(nullif(t.short_name,''), nullif(t.name,''), o.name) "
+            " FROM match_team mt JOIN team t ON t.id = mt.team_id "
+            " JOIN organisation o ON o.id = t.organisation_id "
+            " WHERE mt.match_id = m.id AND mt.team_id <> i.batting_team_id LIMIT 1)")
+_OPP_BOWL = ("(SELECT coalesce(nullif(t.short_name,''), nullif(t.name,''), o.name) "
+             " FROM match_team mt JOIN team t ON t.id = mt.team_id "
+             " JOIN organisation o ON o.id = t.organisation_id "
+             " WHERE mt.match_id = m.id AND mt.team_id <> i.bowling_team_id LIMIT 1)")
+# restrict to matches played on today's calendar day in any past season ("On This Day")
+_TODAY = ("AND m.match_date IS NOT NULL "
+          "AND extract(month from m.match_date) = extract(month from current_date) "
+          "AND extract(day from m.match_date) = extract(day from current_date)")
+
+
+def _anniversary_clause(params: dict[str, Any], month: int | None, day: int | None) -> str:
+    """The 'On This Day' day filter: match a calendar month+day across all years. With an explicit
+    month+day it keys off that day (e.g. Tomorrow, or any chosen day); otherwise it uses today's date,
+    the default so nothing changes unless the day filter is touched."""
+    if month is not None and day is not None:
+        params["anniv_m"] = int(month)
+        params["anniv_d"] = int(day)
+        return ("AND m.match_date IS NOT NULL "
+                "AND extract(month from m.match_date) = :anniv_m "
+                "AND extract(day from m.match_date) = :anniv_d")
+    return _TODAY
+
+
+def batting_milestones_chronological(conn: Connection, f: dict[str, Any], *, lo: int, hi: int | None = None,
+                                     today: bool = False, month: int | None = None, day: int | None = None,
+                                     limit: int = 2000) -> list[dict[str, Any]]:
+    """Every batting innings scoring at least ``lo`` (and at most ``hi`` when given), oldest first — e.g.
+    centuries (lo=100) or half-centuries (lo=50, hi=99). ``today`` restricts to this calendar day (On This
+    Day) and orders most recent first; an explicit ``month``+``day`` keys off that anniversary day instead
+    (year-agnostic — Tomorrow or any chosen day)."""
+    where, params = _scope(f, team_col="i.batting_team_id")
+    params["lo"] = lo
+    params["lim"] = limit
+    hi_clause = ""
+    if hi is not None:
+        hi_clause = "AND be.runs <= :hi"
+        params["hi"] = hi
+    anniversary = today or (month is not None and day is not None)
+    anniv_clause = _anniversary_clause(params, month, day) if anniversary else ""
+    order = "DESC" if anniversary else "ASC"
+    sql = (f"SELECT {_CANON} AS sid, be.runs AS runs, be.dismissal_type AS dt, m.match_date AS d, i.match_id AS mid, "
+           f"       v.name AS ground, (SELECT label FROM season WHERE id = m.season_id) AS season, {_OPP_BAT} AS opp "
+           "FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
+           "JOIN person p ON p.id = be.person_id LEFT JOIN venue v ON v.id = m.venue_id "
+           f"WHERE be.person_id IS NOT NULL AND be.runs IS NOT NULL AND be.runs >= :lo {hi_clause} "
+           f"{anniv_clause} AND {where} "
+           f"ORDER BY m.match_date {order} NULLS LAST, be.runs DESC LIMIT :lim")
+    names = _names(conn, f["workspace_id"])
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(conn.execute(text(sql), params).mappings(), start=1):
+        not_out = r["dt"] in ("not_out", "retired_not_out")
+        out.append({"rank": i, "subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
+                    "score": f"{r['runs']}{'*' if not_out else ''}", "opposition": r["opp"], "ground": r["ground"],
+                    "season": r["season"], "match_id": str(r["mid"]) if r["mid"] else None,
+                    "match_date": r["d"].isoformat() if r["d"] else None})
+    return out
+
+
+def bowling_innings_hauls_chronological(conn: Connection, f: dict[str, Any], *, min_wickets: int,
+                                        today: bool = False, month: int | None = None, day: int | None = None,
+                                        limit: int = 2000) -> list[dict[str, Any]]:
+    """Every bowling innings taking at least ``min_wickets`` wickets, oldest first (e.g. five-wicket hauls).
+    ``today`` restricts to this calendar day (On This Day), most recent first; an explicit ``month``+``day``
+    keys off that anniversary day instead (year-agnostic)."""
+    where, params = _scope(f, team_col="i.bowling_team_id")
+    params["mw"] = min_wickets
+    params["lim"] = limit
+    anniversary = today or (month is not None and day is not None)
+    anniv_clause = _anniversary_clause(params, month, day) if anniversary else ""
+    order = "DESC" if anniversary else "ASC"
+    sql = (f"SELECT {_CANON} AS sid, be.wickets AS w, be.runs_conceded AS r, m.match_date AS d, i.match_id AS mid, "
+           f"       v.name AS ground, (SELECT label FROM season WHERE id = m.season_id) AS season, {_OPP_BOWL} AS opp "
+           "FROM bowling_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
+           "JOIN person p ON p.id = be.person_id LEFT JOIN venue v ON v.id = m.venue_id "
+           f"WHERE be.person_id IS NOT NULL AND be.wickets IS NOT NULL AND be.wickets >= :mw "
+           f"{anniv_clause} AND {where} "
+           f"ORDER BY m.match_date {order} NULLS LAST, be.wickets DESC LIMIT :lim")
+    names = _names(conn, f["workspace_id"])
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(conn.execute(text(sql), params).mappings(), start=1):
+        figs = f"{r['w']}-{r['r']}" if r["r"] is not None else f"{r['w']}-?"
+        out.append({"rank": i, "subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
+                    "figures": figs, "opposition": r["opp"], "ground": r["ground"], "season": r["season"],
+                    "match_id": str(r["mid"]) if r["mid"] else None,
+                    "match_date": r["d"].isoformat() if r["d"] else None})
+    return out
+
+
+def bowling_match_hauls_chronological(conn: Connection, f: dict[str, Any], *, min_wickets: int,
+                                      limit: int = 2000) -> list[dict[str, Any]]:
+    """Every match in which a bowler took at least ``min_wickets`` wickets across the match, oldest first
+    (e.g. ten-wicket match hauls). Match wickets/runs come from the verified per-match ledger."""
+    where, params = _scope(f, team_col="c.team_id")
+    params["mw"] = min_wickets
+    params["lim"] = limit
+    opp = ("(SELECT coalesce(nullif(t.short_name,''), nullif(t.name,''), o.name) "
+           " FROM match_team mt JOIN team t ON t.id = mt.team_id "
+           " JOIN organisation o ON o.id = t.organisation_id "
+           " WHERE mt.match_id = c.match_id AND mt.team_id <> c.team_id LIMIT 1)")
+    sql = (f"SELECT {_CANON} AS sid, c.match_id AS mid, max((c.metrics->>'match_wickets')::int) AS w, "
+           "       sum((c.metrics->>'runs')::int) AS r, m.match_date AS d, v.name AS ground, "
+           f"       (SELECT label FROM season WHERE id = m.season_id) AS season, {opp} AS opp "
+           "FROM match_stat_contribution c JOIN match m ON m.id = c.match_id JOIN person p ON p.id = c.subject_id "
+           "LEFT JOIN venue v ON v.id = m.venue_id "
+           f"WHERE c.calculator = 'player_bowling' AND {where} "
+           f"GROUP BY {_CANON}, c.match_id, m.match_date, v.name, m.season_id, c.team_id "
+           "HAVING max((c.metrics->>'match_wickets')::int) >= :mw "
+           "ORDER BY m.match_date ASC NULLS LAST, w DESC LIMIT :lim")
+    names = _names(conn, f["workspace_id"])
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(conn.execute(text(sql), params).mappings(), start=1):
+        figs = f"{r['w']}-{r['r']}" if r["r"] is not None else f"{r['w']}-?"
+        out.append({"rank": i, "subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
+                    "figures": figs, "opposition": r["opp"], "ground": r["ground"], "season": r["season"],
+                    "match_id": str(r["mid"]) if r["mid"] else None,
+                    "match_date": r["d"].isoformat() if r["d"] else None})
+    return out
+
+
+_DUCK = ("be.runs = 0 AND be.dismissal_type IS NOT NULL AND be.dismissal_type NOT IN "
+         "('not_out','retired_not_out','dnb','absent','retired','unknown')")
+
+
+def most_feats_in_a_season(conn: Connection, f: dict[str, Any], *, feat: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Each player's best single-season count of a feat — ``centuries`` / ``fifties`` / ``ducks`` (from the
+    batting card) or ``catches`` (from the fielding ledger) — ranked. Seasons are never combined."""
+    base_f = {k: v for k, v in f.items() if k != "season_id"}   # season is the grouping, not a filter
+    if feat == "catches":
+        where, params = _scope(base_f, team_col="c.team_id")    # fielding ledger — scope on the contribution's team
+        src = (f"SELECT {_CANON} AS sid, s.label AS season, sum((c.metrics->>'catches')::int) AS n "
+               "FROM match_stat_contribution c JOIN match m ON m.id = c.match_id JOIN person p ON p.id = c.subject_id "
+               f"JOIN season s ON s.id = c.season_id WHERE c.calculator = 'player_fielding' AND {where} "
+               f"GROUP BY {_CANON}, s.label")
+    else:
+        where, params = _scope(base_f, team_col="i.batting_team_id")   # batting card — scope on the batting side
+        cond = {"centuries": "be.runs >= 100", "fifties": "be.runs >= 50 AND be.runs < 100", "ducks": _DUCK}[feat]
+        src = (f"SELECT {_CANON} AS sid, s.label AS season, count(*) AS n "
+               "FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
+               "JOIN person p ON p.id = be.person_id JOIN season s ON s.id = m.season_id "
+               f"WHERE be.person_id IS NOT NULL AND {cond} AND {where} GROUP BY {_CANON}, s.label")
+    best: dict[str, tuple[int, Any]] = {}
+    for r in conn.execute(text(src), params).mappings():
+        sid, n = str(r["sid"]), int(r["n"] or 0)
+        if n > 0 and (sid not in best or n > best[sid][0]):
+            best[sid] = (n, r["season"])
+    names = _names(conn, f["workspace_id"])
+    out = [{"subject_id": sid, "player": names.get(sid, "Unknown"), "season": season, "count": n}
+           for sid, (n, season) in best.items()]
+    out.sort(key=lambda x: (-x["count"], x["player"]))
+    out = out[:limit]
+    for i, r in enumerate(out, start=1):
+        r["rank"] = i
+    return out
+
+
+def century_in_each_innings(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
+    """Matches where a player made a hundred in BOTH innings (a century in each innings of the same match)."""
+    where, params = _scope(f, team_col="i.batting_team_id")
+    params["lim"] = limit
+    sql = (f"SELECT {_CANON} AS sid, m.id AS mid, m.match_date AS d, v.name AS ground, "
+           "       array_agg(be.runs ORDER BY i.inns_number) AS scores "
+           "FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
+           "JOIN person p ON p.id = be.person_id LEFT JOIN venue v ON v.id = m.venue_id "
+           f"WHERE be.person_id IS NOT NULL AND be.runs >= 100 AND {where} "
+           f"GROUP BY {_CANON}, m.id, m.match_date, v.name HAVING count(*) >= 2 "
+           "ORDER BY m.match_date DESC NULLS LAST LIMIT :lim")
+    names = _names(conn, f["workspace_id"])
+    out: list[dict[str, Any]] = []
+    for idx, r in enumerate(conn.execute(text(sql), params).mappings(), start=1):
+        scores = " & ".join(str(s) for s in r["scores"])
+        out.append({"rank": idx, "subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
+                    "scores": scores, "ground": r["ground"],
+                    "match_id": str(r["mid"]) if r["mid"] else None,
+                    "match_date": r["d"].isoformat() if r["d"] else None})
+    return out
+
+
+def highest_pct_of_innings_total(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
+    """The biggest share a single innings took of its team's recorded total (runs ÷ innings total). The
+    innings total is the recorded batting runs plus extras; innings whose total is unknown are skipped."""
+    where, params = _scope(f, team_col="i.batting_team_id")
+    params["lim"] = limit
+    computed = ("(coalesce((SELECT sum(b2.runs) FROM batting_entry b2 WHERE b2.innings_id = i.id AND b2.runs IS NOT NULL), 0) "
+                "+ coalesce(i.byes,0)+coalesce(i.legbyes,0)+coalesce(i.wides,0)+coalesce(i.noballs,0)+coalesce(i.penalty,0))")
+    total = f"coalesce(i.official_total, {computed})"
+    # Only count innings whose total is trustworthy: a reviewer-set official total, or a near-complete card
+    # (>= 7 batters with recorded runs). A partial card — e.g. only this batter entered — would otherwise
+    # read as 100% of the total, which is a data gap, not a feat.
+    complete = ("(i.official_total IS NOT NULL OR "
+                "(SELECT count(*) FROM batting_entry b3 WHERE b3.innings_id = i.id AND b3.runs IS NOT NULL) >= 7)")
+    sql = (f"SELECT sid, runs, dt, d, mid, ground, opp, total, round(runs * 100.0 / total, 1) AS pct FROM ("
+           f"  SELECT {_CANON} AS sid, be.runs AS runs, be.dismissal_type AS dt, m.match_date AS d, i.match_id AS mid, "
+           f"         v.name AS ground, {_OPP_BAT} AS opp, {total} AS total "
+           "  FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
+           "  JOIN person p ON p.id = be.person_id LEFT JOIN venue v ON v.id = m.venue_id "
+           f"  WHERE be.person_id IS NOT NULL AND be.runs IS NOT NULL AND be.runs > 0 AND {complete} AND {where}) q "
+           "WHERE total >= 40 AND runs <= total ORDER BY runs::numeric / total DESC, runs DESC LIMIT :lim")
+    names = _names(conn, f["workspace_id"])
+    out: list[dict[str, Any]] = []
+    for idx, r in enumerate(conn.execute(text(sql), params).mappings(), start=1):
+        not_out = r["dt"] in ("not_out", "retired_not_out")
+        out.append({"rank": idx, "subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
+                    "score": f"{r['runs']}{'*' if not_out else ''}", "pct": float(r["pct"]) if r["pct"] is not None else None,
+                    "total": int(r["total"]), "opposition": r["opp"], "ground": r["ground"],
+                    "match_id": str(r["mid"]) if r["mid"] else None,
+                    "match_date": r["d"].isoformat() if r["d"] else None})
+    return out
 
 
 def most_scores_in_range(conn: Connection, f: dict[str, Any], *, lo: int, hi: int,
                          limit: int = 50) -> list[dict[str, Any]]:
     """Count innings with a score in [lo, hi] per player (e.g. 40s = 40–49, 90s = 90–99)."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="i.batting_team_id")
     params.update({"lo": lo, "hi": hi, "lim": limit})
     sql = (f"SELECT {_CANON} AS sid, count(*) AS n FROM batting_entry be "
            "JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
@@ -152,7 +378,7 @@ def most_scores_in_range(conn: Connection, f: dict[str, Any], *, lo: int, hi: in
 
 def most_ducks_inflicted(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
     """Count dismissals where the bowler dismissed a batter for 0 (bowler credited; run outs excluded)."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="i.bowling_team_id")
     params["lim"] = limit
     sql = (f"SELECT coalesce(p.merged_into_id, p.id) AS sid, count(*) AS n FROM batting_entry be "
            "JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
@@ -172,10 +398,10 @@ def most_wk_dismissals_in_innings(conn: Connection, f: dict[str, Any], *, limit:
     when it is a stumping, a caught-behind, or a catch by a recorded keeper of that side (primary OR second
     keeper); outfield catches are never counted. A keeper dismissal whose fielder is unknown is NOT guessed
     or attributed to the primary keeper — it is left out (unknown ≠ invented). No double counting."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="i.bowling_team_id")
     params["lim"] = limit
     sql = (
-        "SELECT coalesce(p.merged_into_id, p.id) AS sid, be.innings_id AS inn, m.match_date AS d, "
+        "SELECT coalesce(p.merged_into_id, p.id) AS sid, be.innings_id AS inn, m.id AS mid, m.match_date AS d, "
         "  count(*) FILTER (WHERE be.dismissal_type = 'stumped') AS st, "
         "  count(*) FILTER (WHERE be.dismissal_type IN ('caught','caught_behind')) AS ct "
         "FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
@@ -186,7 +412,7 @@ def most_wk_dismissals_in_innings(conn: Connection, f: dict[str, Any], *, limit:
         "  OR (be.dismissal_type = 'caught' AND be.fielder_person_id IN "
         "        (mt.wicketkeeper_person_id, mt.wicketkeeper2_person_id))) "
         f"AND {where} "
-        "GROUP BY be.innings_id, coalesce(p.merged_into_id, p.id), m.match_date "
+        "GROUP BY be.innings_id, coalesce(p.merged_into_id, p.id), m.id, m.match_date "
         "ORDER BY (count(*) FILTER (WHERE be.dismissal_type = 'stumped') + "
         "          count(*) FILTER (WHERE be.dismissal_type IN ('caught','caught_behind'))) DESC LIMIT :lim")
     names = _names(conn, f["workspace_id"])
@@ -195,6 +421,7 @@ def most_wk_dismissals_in_innings(conn: Connection, f: dict[str, Any], *, limit:
         ct, st = int(r["ct"]), int(r["st"])
         out.append({"subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
                     "catches": ct, "stumpings": st, "total": ct + st,
+                    "match_id": str(r["mid"]) if r["mid"] else None,
                     "match_date": r["d"].isoformat() if r["d"] else None})
     return out
 
@@ -202,7 +429,7 @@ def most_wk_dismissals_in_innings(conn: Connection, f: dict[str, Any], *, limit:
 def captaincy_by_season(conn: Connection, f: dict[str, Any], *, limit: int = 500) -> list[dict[str, Any]]:
     """Per-season captaincy breakdown (one row per season × captain): results, win %, finals and grand
     finals, and premierships (grand finals won as captain — verified). From the captaincy ledger."""
-    where, params = _scope({k: v for k, v in f.items() if k != "season_id"})
+    where, params = _scope({k: v for k, v in f.items() if k != "season_id"}, team_col="c.team_id")
     params["lim"] = limit
     sql = (f"SELECT {_CANON} AS sid, s.label AS season, s.start_date AS sd, "
            "  sum((c.metrics->>'captained')::int) AS captained, sum((c.metrics->>'win')::int) AS wins, "
@@ -251,7 +478,7 @@ def captaincy_comparison(conn: Connection, workspace_id: UUID, person_ids: list[
 
 def fielder_bowler_combinations(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
     """Dismissals crediting a specific (fielder, bowler) pair (catches/stumpings). No double counting."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="i.bowling_team_id")
     params["lim"] = limit
     sql = ("SELECT be.fielder_person_id AS fid, be.bowler_person_id AS bid, count(*) AS n "
            "FROM batting_entry be JOIN innings i ON i.id = be.innings_id JOIN match m ON m.id = i.match_id "
@@ -267,7 +494,7 @@ def fielder_bowler_combinations(conn: Connection, f: dict[str, Any], *, limit: i
 
 def most_matches_together(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
     """Unordered pairs of players by matches both appeared in (from the appearance ledger). No double count."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="c.team_id")
     # appearance contributions carry the match; pair up players within each match
     sql = (f"SELECT c.match_id AS mid, {_CANON} AS sid FROM match_stat_contribution c "
            "JOIN match m ON m.id = c.match_id JOIN person p ON p.id = c.subject_id "
@@ -292,23 +519,21 @@ def most_matches_together(conn: Connection, f: dict[str, Any], *, limit: int = 5
 def top_partnership_aggregates(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
     """Σ partnership runs for an unordered batting pair across matches (no double counting)."""
     where, params = _scope(f, team_col="i.batting_team_id")
-    sql = ("SELECT p1.id AS a, p2.id AS b, sum(pt.runs) AS total, count(*) AS n "
+    # Aggregate per UNORDERED pair: a stand is stored with its two batters in either slot, so group on
+    # least/greatest of the two ids and sum BOTH directions. (Previously it grouped on the raw slots and
+    # kept only the larger direction, undercounting a pair split across slots — which is why this figure
+    # disagreed with the per-partner total on the player profile.)
+    pa, pb = "least(pt.player1_person_id, pt.player2_person_id)", "greatest(pt.player1_person_id, pt.player2_person_id)"
+    sql = (f"SELECT {pa} AS a, {pb} AS b, sum(pt.runs) AS total, count(*) AS n "
            "FROM partnership pt JOIN innings i ON i.id = pt.innings_id JOIN match m ON m.id = i.match_id "
-           "JOIN person p1 ON p1.id = pt.player1_person_id JOIN person p2 ON p2.id = pt.player2_person_id "
-           f"WHERE pt.runs IS NOT NULL AND pt.player1_person_id IS NOT NULL AND pt.player2_person_id IS NOT NULL "
-           f"AND {where} GROUP BY p1.id, p2.id ORDER BY total DESC LIMIT :lim")
+           "WHERE pt.runs IS NOT NULL AND pt.player1_person_id IS NOT NULL AND pt.player2_person_id IS NOT NULL "
+           f"AND {where} GROUP BY {pa}, {pb} ORDER BY total DESC LIMIT :lim")
     params["lim"] = limit
     names = _names(conn, f["workspace_id"])
-    out = []
-    seen: set = set()
-    for r in conn.execute(text(sql), params).mappings():
-        key = tuple(sorted((str(r["a"]), str(r["b"]))))
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append({"player1_name": names.get(str(r["a"]), "Unknown"), "player2_name": names.get(str(r["b"]), "Unknown"),
-                    "total_runs": int(r["total"] or 0), "partnerships": int(r["n"])})
-    return out
+    return [{"player1_name": names.get(str(r["a"]), "Unknown"), "player2_name": names.get(str(r["b"]), "Unknown"),
+             "total_runs": int(r["total"] or 0), "partnerships": int(r["n"]),
+             "average": round(int(r["total"] or 0) / int(r["n"]), 2) if r["n"] else 0.0}
+            for r in conn.execute(text(sql), params).mappings()]
 
 
 def top_partnership_aggregates_by_season(conn: Connection, f: dict[str, Any], *,
@@ -316,23 +541,19 @@ def top_partnership_aggregates_by_season(conn: Connection, f: dict[str, Any], *,
     """Highest partnership-run aggregate for an unordered batting pair WITHIN a single season (all-time
     list; seasons are never combined). Mirrors the career aggregate but groups by season as well."""
     where, params = _scope({k: v for k, v in f.items() if k != "season_id"}, team_col="i.batting_team_id")
-    sql = ("SELECT p1.id AS a, p2.id AS b, s.label AS season, sum(pt.runs) AS total, count(*) AS n "
+    # Unordered pair within each season (same reasoning as the career aggregate: sum both slot orders).
+    pa, pb = "least(pt.player1_person_id, pt.player2_person_id)", "greatest(pt.player1_person_id, pt.player2_person_id)"
+    sql = (f"SELECT {pa} AS a, {pb} AS b, s.label AS season, sum(pt.runs) AS total, count(*) AS n "
            "FROM partnership pt JOIN innings i ON i.id = pt.innings_id JOIN match m ON m.id = i.match_id "
            "JOIN season s ON s.id = m.season_id "
-           "JOIN person p1 ON p1.id = pt.player1_person_id JOIN person p2 ON p2.id = pt.player2_person_id "
            "WHERE pt.runs IS NOT NULL AND pt.player1_person_id IS NOT NULL AND pt.player2_person_id IS NOT NULL "
-           f"AND {where} GROUP BY p1.id, p2.id, s.label ORDER BY total DESC LIMIT :lim")
+           f"AND {where} GROUP BY {pa}, {pb}, s.label ORDER BY total DESC LIMIT :lim")
     params["lim"] = limit
     names = _names(conn, f["workspace_id"])
-    out, seen = [], set()
-    for r in conn.execute(text(sql), params).mappings():
-        key = (tuple(sorted((str(r["a"]), str(r["b"])))), r["season"])
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append({"player1_name": names.get(str(r["a"]), "Unknown"), "player2_name": names.get(str(r["b"]), "Unknown"),
-                    "season": r["season"], "total_runs": int(r["total"] or 0), "partnerships": int(r["n"])})
-    return out
+    return [{"player1_name": names.get(str(r["a"]), "Unknown"), "player2_name": names.get(str(r["b"]), "Unknown"),
+             "season": r["season"], "total_runs": int(r["total"] or 0), "partnerships": int(r["n"]),
+             "average": round(int(r["total"] or 0) / int(r["n"]), 2) if r["n"] else 0.0}
+            for r in conn.execute(text(sql), params).mappings()]
 
 
 def best_bowling_in_innings(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
@@ -340,7 +561,7 @@ def best_bowling_in_innings(conn: Connection, f: dict[str, Any], *, limit: int =
     stored best-innings figure (bbi_wickets / bbi_runs); runs are never invented when incomplete."""
     where, params = _scope(f, team_col="c.team_id")
     params["lim"] = limit
-    sql = (f"SELECT {_CANON} AS sid, (c.metrics->>'bbi_wickets')::int AS wkts, "
+    sql = (f"SELECT {_CANON} AS sid, c.match_id AS mid, (c.metrics->>'bbi_wickets')::int AS wkts, "
            "       (c.metrics->>'bbi_runs')::int AS runs, m.match_date AS d "
            "FROM match_stat_contribution c JOIN match m ON m.id = c.match_id JOIN person p ON p.id = c.subject_id "
            f"WHERE c.calculator = 'player_bowling' AND (c.metrics->>'bbi_wickets') IS NOT NULL AND {where} "
@@ -348,6 +569,7 @@ def best_bowling_in_innings(conn: Connection, f: dict[str, Any], *, limit: int =
     names = _names(conn, f["workspace_id"])
     return [{"subject_id": str(r["sid"]), "player": names.get(str(r["sid"]), "Unknown"),
              "wickets": int(r["wkts"] or 0), "runs": int(r["runs"]) if r["runs"] is not None else None,
+             "match_id": str(r["mid"]) if r["mid"] else None,
              "match_date": r["d"].isoformat() if r["d"] else None}
             for r in conn.execute(text(sql), params).mappings()]
 
@@ -357,7 +579,7 @@ def highest_partnership_by_wicket(conn: Connection, f: dict[str, Any]) -> list[d
     match date. One row per wicket number present; wicket order ascending."""
     where, params = _scope(f, team_col="i.batting_team_id")
     sql = ("SELECT pt.wicket_number AS w, pt.runs AS runs, pt.unbroken AS unbroken, "
-           "       pt.player1_person_id AS a, pt.player2_person_id AS b, m.match_date AS d "
+           "       pt.player1_person_id AS a, pt.player2_person_id AS b, m.match_date AS d, i.match_id AS mid "
            "FROM partnership pt JOIN innings i ON i.id = pt.innings_id JOIN match m ON m.id = i.match_id "
            f"WHERE pt.runs IS NOT NULL AND pt.wicket_number BETWEEN 1 AND 10 AND {where} "
            "ORDER BY pt.wicket_number ASC, pt.runs DESC")
@@ -369,13 +591,14 @@ def highest_partnership_by_wicket(conn: Connection, f: dict[str, Any]) -> list[d
             best[w] = {"wicket": w, "runs": int(r["runs"]), "unbroken": bool(r["unbroken"]),
                        "player1_name": names.get(str(r["a"]), "Unknown") if r["a"] else "Unknown",
                        "player2_name": names.get(str(r["b"]), "Unknown") if r["b"] else "Unknown",
+                       "match_id": str(r["mid"]) if r["mid"] else None,
                        "match_date": r["d"].isoformat() if r["d"] else None}
     return [best[w] for w in sorted(best)]
 
 
 def longest_serving(conn: Connection, f: dict[str, Any], *, limit: int = 50) -> list[dict[str, Any]]:
     """Span from first to last appearance per player — seasons represented and years (from appearances)."""
-    where, params = _scope(f)
+    where, params = _scope(f, team_col="c.team_id")
     params["lim"] = limit
     sql = (f"SELECT {_CANON} AS sid, count(DISTINCT c.season_id) AS seasons, "
            "       min(m.match_date) AS first_d, max(m.match_date) AS last_d "

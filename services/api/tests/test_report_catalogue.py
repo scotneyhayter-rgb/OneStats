@@ -161,6 +161,43 @@ def test_records_detail_reference(conn):
     assert next(r for r in bnd if r["player"] == "Big Hitter")["boundaries"] == 20
 
 
+def test_match_level_reports_carry_a_resolvable_match_id(conn):
+    """Match-level report rows (one row = one specific match) carry a ``match_id`` that resolves to a real
+    match, so the UI can link the row to that match's scorecard. Aggregate/career rows must NOT carry one."""
+    d = _build(conn)
+    wid, f = d["wid"], {"workspace_id": d["wid"]}
+    valid = {str(r[0]) for r in conn.execute(
+        text("SELECT id FROM match WHERE workspace_id = :w"), {"w": wid})}
+    assert valid
+    # Match-level: highest individual innings, best bowling in a match, chronological hauls.
+    for rid in ("bat_top_scores", "best_bowling_match", "bowl_haul_chrono"):
+        rows = catalogue.report_rows(conn, wid, rid, f)["rows"]
+        assert rows, f"{rid} returned no rows"
+        for r in rows:
+            assert r.get("match_id") in valid, f"{rid} row has no resolvable match_id: {r.get('match_id')}"
+    # Aggregate/career rows must not carry a match_id (they don't map to a single game).
+    for rid in ("bowl_most_ducks_inflicted", "bat_most_runs_season"):
+        rows = catalogue.report_rows(conn, wid, rid, f)["rows"]
+        assert rows, f"{rid} returned no rows"
+        assert all("match_id" not in r for r in rows), f"{rid} unexpectedly carries match_id"
+
+
+def test_opposition_column_shows_team_not_club(conn):
+    """The Opposition column must show the specific team fielded, not its parent club/organisation.
+    In _build the away TEAM is "Pomonal"; its organisation is "Pomonal CC". Reports with an Opposition
+    column (batting milestones via _OPP_BAT, bowling hauls via _OPP_BOWL) must read the team name."""
+    d = _build(conn)
+    wid, f = d["wid"], {"workspace_id": d["wid"]}
+    # Big Hitter's 120 was made for Rhymney against the away side -> opposition is the team "Pomonal".
+    cents = catalogue.report_rows(conn, wid, "bat_milestone_chrono", f)["rows"]   # lo defaults to 100
+    big = next(r for r in cents if r["player"] == "Big Hitter")
+    assert big["opposition"] == "Pomonal" and big["opposition"] != "Pomonal CC"
+    # Demon's grand-final five-for was bowled for Rhymney against the away side -> same opposition team.
+    hauls = catalogue.report_rows(conn, wid, "bowl_haul_chrono", f)["rows"]       # min_wickets defaults to 5
+    demon = next(r for r in hauls if r["player"] == "Demon Bowler")
+    assert demon["opposition"] == "Pomonal" and demon["opposition"] != "Pomonal CC"
+
+
 def test_new_reports_reference(conn):
     """The six completed reports + the best-bowling runs tie-break, hand-computed."""
     d = _build(conn)
@@ -226,3 +263,73 @@ def test_grand_final_split_and_qualification(conn):
     # Captaincy win% report qualifies by min eligible (RMCC 20); with 4 matches none qualify but rows remain.
     wp = catalogue.report_rows(conn, wid, "capt_best_win_pct", f)["rows"]
     assert wp == [] or all("win_pct" in r for r in wp)
+
+
+def test_on_this_day_accepts_a_year_agnostic_day_filter(conn):
+    """On This Day keys off a calendar month+day across all years. With no day params it uses today
+    (unchanged default); an explicit month+day selects that anniversary (e.g. Tomorrow or any chosen day)."""
+    wid = _ws(conn, "ONTHISDAY")
+    comp = competitions.create_competition(conn, wid, ACTOR, name="League")
+    home, away = _team(conn, wid, "Home"), _team(conn, wid, "Away")
+    ace = people.create_person(conn, wid, ACTOR, display_name="Anniversary Ace")
+
+    def _fifty_on(d, runs):
+        mid = matches.create_match(conn, wid, ACTOR, competition_id=comp, match_date=d)
+        matches.set_team(conn, wid, ACTOR, mid, team_id=home, is_home=True)
+        matches.set_team(conn, wid, ACTOR, mid, team_id=away, is_home=False)
+        i1 = inn.create_innings(conn, wid, ACTOR, match_id=mid, inns_number=1, batting_team_id=home, bowling_team_id=away)
+        batting.create_entry(conn, wid, ACTOR, innings_id=i1, person_id=ace, batting_position=1,
+                             runs=runs, balls_faced=runs, dismissal_type="bowled")
+        matches.set_approval(conn, wid, ACTOR, mid, status="approved")
+
+    _fifty_on(dt.date(2020, 3, 15), 80)
+    _fifty_on(dt.date(2021, 7, 20), 90)
+    f = {"workspace_id": wid}
+
+    march = catalogue.report_rows(conn, wid, "bat_on_this_day", f, month=3, day=15)["rows"]
+    assert [r["score"] for r in march] == ["80"]          # only the 15 March anniversary (any year)
+    july = catalogue.report_rows(conn, wid, "bat_on_this_day", f, month=7, day=20)["rows"]
+    assert [r["score"] for r in july] == ["90"]
+    assert catalogue.report_rows(conn, wid, "bat_on_this_day", f, month=1, day=1)["rows"] == []   # a day with no match
+
+
+def test_chronological_milestone_reports(conn):
+    """Centuries / half-centuries / five-fors / ten-wicket-match reports list each qualifying feat with
+    the right threshold and the chronological columns (player, score/figures, opposition, ground, season,
+    date)."""
+    d = _build(conn)
+    wid = d["wid"]
+    f = {"workspace_id": wid}
+
+    cent = catalogue.report_rows(conn, wid, "bat_centuries_chrono", f)
+    assert [c["key"] for c in cent["columns"]] == [
+        "rank", "player", "score", "opposition", "ground", "season", "match_date"]
+    assert any(r["player"] == "Big Hitter" and r["score"] == "120" for r in cent["rows"])
+    assert all(int(r["score"].rstrip("*")) >= 100 for r in cent["rows"])          # centuries only
+
+    fifties = catalogue.report_rows(conn, wid, "bat_fifties_chrono", f)["rows"]
+    assert any(r["player"] == "Big Hitter" and r["score"] == "95" for r in fifties)
+    assert all(50 <= int(r["score"].rstrip("*")) <= 99 for r in fifties)          # 50–99 only
+
+    fwi = catalogue.report_rows(conn, wid, "bowl_5wi_chrono", f)["rows"]
+    assert any(r["player"] == "Demon Bowler" and r["figures"].startswith("5-") for r in fwi)
+
+    twm = catalogue.report_rows(conn, wid, "bowl_10wm_chrono", f)["rows"]
+    assert twm == []                                                             # no 10-wicket match here
+
+
+def test_season_count_and_feat_reports(conn):
+    """Single-season count leaderboards (centuries / fifties / ducks) pick each player's BEST season; the
+    On This Day / century-in-each-innings / %-of-total reports open cleanly too."""
+    d = _build(conn)
+    wid = d["wid"]
+    f = {"workspace_id": wid}
+    cents = {r["player"]: r["count"] for r in catalogue.report_rows(conn, wid, "bat_centuries_in_season", f)["rows"]}
+    assert cents.get("Big Hitter") == 1                     # the lone 120 (season 1)
+    fifties = {r["player"]: r["count"] for r in catalogue.report_rows(conn, wid, "bat_fifties_in_season", f)["rows"]}
+    assert fifties.get("Big Hitter") == 1                   # 95 (the 120 is a century, 45/30 are not fifties)
+    ducks = {r["player"]: r["count"] for r in catalogue.report_rows(conn, wid, "bat_ducks_in_season", f)["rows"]}
+    assert ducks.get("Away Duck") == 3                      # three ducks in season 1 (best season)
+    for rid in ("bat_on_this_day", "bowl_on_this_day", "bat_century_each_innings",
+                "bat_pct_of_total", "field_catches_in_season"):
+        assert isinstance(catalogue.report_rows(conn, wid, rid, f)["rows"], list)

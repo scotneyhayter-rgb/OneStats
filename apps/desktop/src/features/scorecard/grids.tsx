@@ -15,7 +15,10 @@ import { api, ApiError, type BattingEntry, type BowlingEntry, type DismissalFiel
 import { PlayerSelect } from "./PlayerSelect";
 import {
   battingOrderIssues,
+  bowlerApplies,
+  DEFAULT_BATTING_SLOTS,
   DISMISSAL_TYPES,
+  fielderApplies,
   fowIssues,
   nextCell,
   parseIntOrNull,
@@ -68,6 +71,10 @@ interface GridCtx {
   // innings extras (for the bowling totals reconciliation: bowler runs + byes + leg byes = innings runs)
   byes?: number | null;
   legbyes?: number | null;
+  // run-outs / wickets not credited to any bowler (innings-level), and a way to save a change to it,
+  // so the bowling card can reconcile wickets fallen (bowler W + unassigned) like CricketStatz
+  unassignedWickets?: number | null;
+  onInningsPatch?: (body: Record<string, unknown>) => void | Promise<void>;
 }
 
 /** A focus grid: register inputs by (row,col); handle arrow/Enter keys to move focus. */
@@ -135,8 +142,8 @@ function NumCell({
         setText(parsed === null ? "" : String(parsed));
         if (parsed !== value) onCommit(parsed);
       }}
-      className={`${width} h-8 rounded-[var(--radius-app)] border px-2 text-sm tabular-nums placeholder:italic placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50 ${
-        invalid ? "border-danger/60 bg-danger/5 text-danger" : "border-border bg-card"
+      className={`${width} h-8 rounded-[var(--radius-app)] border px-2 text-center text-sm tabular-nums placeholder:italic placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50 ${
+        invalid ? "border-danger/60 bg-danger/5 text-danger" : "border-border bg-card focus:border-brand focus:bg-brand/5"
       }`}
     />
   );
@@ -144,9 +151,11 @@ function NumCell({
 
 function useRows<T>(load: () => Promise<T[]>, onError: Saver, refreshKey = 0) {
   const [rows, setRows] = useState<T[]>([]);
+  const [loaded, setLoaded] = useState(false); // true once a fetch has completed (distinguishes "empty" from "not yet loaded")
   const refresh = useCallback(async () => {
     try {
       setRows(await load());
+      setLoaded(true);
     } catch (e) {
       onError(e instanceof ApiError ? e.message : "Failed to load rows");
     }
@@ -156,19 +165,40 @@ function useRows<T>(load: () => Promise<T[]>, onError: Saver, refreshKey = 0) {
   useEffect(() => {
     void refresh();
   }, [refresh, refreshKey]);
-  return { rows, setRows, refresh };
+  return { rows, setRows, refresh, loaded };
 }
 
 // ---- batting ---------------------------------------------------------------------------------
 
 export function BattingGrid(ctx: GridCtx) {
   const { workspaceId, inningsId, canManage, nameOf, onPersonLoaded, onDirty, onChanged } = ctx;
-  const { rows, refresh } = useRows<BattingEntry>(() => api.listBatting(workspaceId, inningsId), onDirty, ctx.refreshKey);
+  const { rows, refresh, loaded } = useRows<BattingEntry>(() => api.listBatting(workspaceId, inningsId), onDirty, ctx.refreshKey);
   const nav = useFocusGrid(4, rows.length); // runs, balls, 4s, 6s
   // immediate, non-blocking advisories: a batter out of order / appearing twice (subtle highlight)
   const bIssues = battingOrderIssues(rows.map((r) => ({ id: r.id, batting_position: r.batting_position, person_id: r.person_id })));
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<BattingEntry | null>(null);
+
+  // Open a fresh card with a full XI ready for input. Only when the innings is editable and genuinely
+  // empty after loading; guarded per-innings so emptying the card by hand never re-seeds it. Each row
+  // is just a position with everything still unknown — extras can be added and spare rows removed.
+  const seededRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!canManage || !loaded || rows.length > 0 || seededRef.current === inningsId) return;
+    seededRef.current = inningsId;
+    void (async () => {
+      try {
+        for (let pos = 1; pos <= DEFAULT_BATTING_SLOTS; pos += 1) {
+          await api.createBatting(workspaceId, inningsId, { batting_position: pos });
+        }
+        await refresh();
+        onChanged();
+      } catch (e) {
+        onDirty(e instanceof ApiError ? e.message : "Could not open batting positions");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage, loaded, rows.length, inningsId]);
 
   const commit = async (id: string, body: Record<string, unknown>) => {
     try {
@@ -237,24 +267,24 @@ export function BattingGrid(ctx: GridCtx) {
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] border-collapse text-sm">
         <thead>
-          <tr className="text-left text-xs uppercase text-muted-foreground">
+          <tr className="border-b border-border bg-muted/40 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
             {canManage && <th className="w-6" />}
             <th className="w-8 px-1 py-1">#</th>
             <th className="px-1 py-1">Batter</th>
             <th className="px-1 py-1">How out</th>
             <th className="px-1 py-1">Fielder</th>
             <th className="px-1 py-1">Bowler</th>
-            <th className="px-1 py-1">R</th>
-            <th className="px-1 py-1">B</th>
-            <th className="px-1 py-1">4s</th>
-            <th className="px-1 py-1">6s</th>
+            <th className="px-1 py-1 text-center">R</th>
+            <th className="px-1 py-1 text-center">B</th>
+            <th className="px-1 py-1 text-center">4s</th>
+            <th className="px-1 py-1 text-center">6s</th>
             {canManage && <th className="w-14 px-1 py-1 text-center">Order</th>}
             {canManage && <th className="w-8" />}
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id} className={`border-t border-border ${dragIndex === i ? "opacity-50" : ""}`}
+            <tr key={r.id} className={`border-t border-border transition-colors hover:bg-muted/30 ${dragIndex === i ? "opacity-50" : ""}`}
               onDragOver={canManage ? (e) => e.preventDefault() : undefined}
               onDrop={canManage ? () => dropOn(i) : undefined}>
               {canManage && (
@@ -279,31 +309,52 @@ export function BattingGrid(ctx: GridCtx) {
               </td>
               <td className="px-1 py-1">
                 <Select aria-label={`How out ${i + 1}`} disabled={!canManage} value={r.dismissal_type ?? ""}
-                  onChange={(e) => void commit(r.id, { dismissal_type: e.target.value || null })} className="h-8 w-36">
+                  onChange={(e) => {
+                    const dt = e.target.value || null;
+                    const body: Record<string, unknown> = { dismissal_type: dt };
+                    // Clear a stale fielder/bowler when the new dismissal no longer involves one (e.g.
+                    // switching to not out / run out), so the box disappears cleanly and no catch or
+                    // bowling credit is left orphaned on a dismissal that cannot carry it.
+                    if (r.fielder_person_id && !fielderApplies(dt, false)) body.fielder_person_id = null;
+                    if (r.bowler_person_id && !bowlerApplies(dt, false)) body.bowler_person_id = null;
+                    void commit(r.id, body);
+                  }} className="h-8 w-36">
                   <option value="">— unknown —</option>
                   {DISMISSAL_TYPES.map((d) => <option key={d} value={d}>{d.replace(/_/g, " ")}</option>)}
                 </Select>
               </td>
               <td className="min-w-[150px] px-1 py-1">
-                <PlayerSelect workspaceId={workspaceId} value={r.fielder_person_id} nameOf={nameOf} onPersonLoaded={onPersonLoaded}
-                  disabled={!canManage} aria-label={`Fielder for batter ${i + 1}`} organisationId={ctx.bowlingOrgId} scopeLabel={ctx.bowlingTeamName}
-                  onChange={(pid) => void commit(r.id, { fielder_person_id: pid })} />
-                {r.dismissal_type === "run_out" && r.fielder_person_id && (
-                  <RunOutAssists ctx={ctx} entryId={r.id} primaryId={r.fielder_person_id} />
+                {fielderApplies(r.dismissal_type, r.fielder_person_id !== null) ? (
+                  <>
+                    <PlayerSelect workspaceId={workspaceId} value={r.fielder_person_id} nameOf={nameOf} onPersonLoaded={onPersonLoaded}
+                      disabled={!canManage} aria-label={`Fielder for batter ${i + 1}`} organisationId={ctx.bowlingOrgId} scopeLabel={ctx.bowlingTeamName}
+                      onChange={(pid) => void commit(r.id, { fielder_person_id: pid })} />
+                    {r.dismissal_type === "run_out" && r.fielder_person_id && (
+                      <RunOutAssists ctx={ctx} entryId={r.id} primaryId={r.fielder_person_id} />
+                    )}
+                  </>
+                ) : (
+                  <span className="pl-2 text-sm italic text-muted-foreground"
+                    aria-label={`Fielder not applicable for batter ${i + 1}`}>—</span>
                 )}
               </td>
               <td className="min-w-[150px] px-1 py-1">
-                <PlayerSelect workspaceId={workspaceId} value={r.bowler_person_id} nameOf={nameOf} onPersonLoaded={onPersonLoaded}
-                  disabled={!canManage} aria-label={`Bowler for batter ${i + 1}`} organisationId={ctx.bowlingOrgId} scopeLabel={ctx.bowlingTeamName}
-                  onChange={(pid) => void commit(r.id, { bowler_person_id: pid })} />
+                {bowlerApplies(r.dismissal_type, r.bowler_person_id !== null) ? (
+                  <PlayerSelect workspaceId={workspaceId} value={r.bowler_person_id} nameOf={nameOf} onPersonLoaded={onPersonLoaded}
+                    disabled={!canManage} aria-label={`Bowler for batter ${i + 1}`} organisationId={ctx.bowlingOrgId} scopeLabel={ctx.bowlingTeamName}
+                    onChange={(pid) => void commit(r.id, { bowler_person_id: pid })} />
+                ) : (
+                  <span className="pl-2 text-sm italic text-muted-foreground"
+                    aria-label={`Bowler not applicable for batter ${i + 1}`}>—</span>
+                )}
               </td>
-              <td className="px-1 py-1"><NumCell value={r.runs} ariaLabel={`Runs ${i + 1}`} disabled={!canManage}
+              <td className="px-1 py-1 text-center"><NumCell value={r.runs} ariaLabel={`Runs ${i + 1}`} disabled={!canManage}
                 inputRef={nav.register(i, 0)} onKeyDown={nav.onKeyDown(i, 0)} onCommit={(v) => void commit(r.id, { runs: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.balls_faced} ariaLabel={`Balls ${i + 1}`} disabled={!canManage}
+              <td className="px-1 py-1 text-center"><NumCell value={r.balls_faced} ariaLabel={`Balls ${i + 1}`} disabled={!canManage}
                 inputRef={nav.register(i, 1)} onKeyDown={nav.onKeyDown(i, 1)} onCommit={(v) => void commit(r.id, { balls_faced: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.fours} ariaLabel={`Fours ${i + 1}`} disabled={!canManage} width="w-12"
+              <td className="px-1 py-1 text-center"><NumCell value={r.fours} ariaLabel={`Fours ${i + 1}`} disabled={!canManage} width="w-12"
                 inputRef={nav.register(i, 2)} onKeyDown={nav.onKeyDown(i, 2)} onCommit={(v) => void commit(r.id, { fours: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.sixes} ariaLabel={`Sixes ${i + 1}`} disabled={!canManage} width="w-12"
+              <td className="px-1 py-1 text-center"><NumCell value={r.sixes} ariaLabel={`Sixes ${i + 1}`} disabled={!canManage} width="w-12"
                 inputRef={nav.register(i, 3)} onKeyDown={nav.onKeyDown(i, 3)} onCommit={(v) => void commit(r.id, { sixes: v })} /></td>
               {canManage && (
                 <td className="px-1 py-1">
@@ -363,6 +414,9 @@ export function BowlingGrid(ctx: GridCtx) {
   const { workspaceId, inningsId, canManage, nameOf, onPersonLoaded, onDirty, onChanged } = ctx;
   const { rows, refresh } = useRows<BowlingEntry>(() => api.listBowling(workspaceId, inningsId), onDirty, ctx.refreshKey);
   const [overs, setOvers] = useState<Record<string, string>>({});
+  // Keyboard navigation across the bowling cells (Enter / ↑ / ↓ move between rows), matching the batting
+  // grid. Columns: overs, maidens, runs, wickets, wides, no-balls, hat-tricks.
+  const nav = useFocusGrid(7, rows.length);
 
   const commit = async (id: string, body: Record<string, unknown>) => {
     try {
@@ -409,48 +463,55 @@ export function BowlingGrid(ctx: GridCtx) {
   const tW = sumN(rows.map((r) => r.wickets));
   const tWd = sumN(rows.map((r) => r.wides));
   const tNb = sumN(rows.map((r) => r.noballs));
+  const tHt = sumN(rows.map((r) => r.hat_tricks));
   // Reconciliation: a bowler's runs conceded include their wides/no-balls, so sum(R) + byes + leg byes
   // is the innings runs — it should match the batting side's total.
   const byeslb = (ctx.byes ?? 0) + (ctx.legbyes ?? 0);
   const inningsRuns = tR != null ? tR + byeslb : null;
-  const tdTot = "px-1 py-1 tabular-nums";
+  // Wickets reconciliation: bowler-credited wickets + run-outs/unassigned = wickets fallen (max 10).
+  const unassigned = ctx.unassignedWickets ?? null;
+  const wicketsFallen = tW != null ? tW + (unassigned ?? 0) : null;
+  const tdTot = "px-1 py-1 text-center tabular-nums";
 
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] border-collapse text-sm">
         <thead>
-          <tr className="text-left text-xs uppercase text-muted-foreground">
+          <tr className="border-b border-border bg-muted/40 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
             <th className="px-1 py-1">Bowler</th>
-            <th className="px-1 py-1">Overs</th>
-            <th className="px-1 py-1">M</th>
-            <th className="px-1 py-1">R</th>
-            <th className="px-1 py-1">W</th>
-            <th className="px-1 py-1">Wd</th>
-            <th className="px-1 py-1">Nb</th>
+            <th className="px-1 py-1 text-center">Overs</th>
+            <th className="px-1 py-1 text-center">M</th>
+            <th className="px-1 py-1 text-center">R</th>
+            <th className="px-1 py-1 text-center">W</th>
+            <th className="px-1 py-1 text-center">Wd</th>
+            <th className="px-1 py-1 text-center">Nb</th>
+            <th className="px-1 py-1 text-center" title="Hat-tricks taken by this bowler in the innings">HT</th>
             {canManage && <th className="w-8" />}
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id} className="border-t border-border">
+            <tr key={r.id} className="border-t border-border transition-colors hover:bg-muted/30">
               <td className="min-w-[180px] px-1 py-1">
                 <PlayerSelect workspaceId={workspaceId} value={r.person_id} nameOf={nameOf} onPersonLoaded={onPersonLoaded}
                   disabled={!canManage} aria-label={`Bowler ${i + 1}`} organisationId={ctx.bowlingOrgId} scopeLabel={ctx.bowlingTeamName}
                   onChange={(pid) => void commit(r.id, { person_id: pid })} />
               </td>
-              <td className="px-1 py-1">
+              <td className="px-1 py-1 text-center">
                 <input aria-label={`Overs ${i + 1}`} disabled={!canManage}
+                  ref={nav.register(i, 0)} onKeyDown={nav.onKeyDown(i, 0)}
                   value={overs[r.id] ?? r.overs_text ?? ""} placeholder="—"
                   onChange={(e) => setOvers((o) => ({ ...o, [r.id]: e.target.value }))}
                   onBlur={() => { const t = (overs[r.id] ?? r.overs_text ?? "").trim(); if (t !== (r.overs_text ?? "")) void commit(r.id, { overs_text: t || null }); }}
                   title="Cricket-over notation e.g. 5.3 = 5 overs 3 balls (never a decimal)"
-                  className="w-16 h-8 rounded-[var(--radius-app)] border border-border bg-card px-2 text-sm tabular-nums placeholder:italic placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50" />
+                  className="w-16 h-8 rounded-[var(--radius-app)] border border-border bg-card px-2 text-center text-sm tabular-nums placeholder:italic placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus:border-brand focus:bg-brand/5 disabled:opacity-50" />
               </td>
-              <td className="px-1 py-1"><NumCell value={r.maidens} ariaLabel={`Maidens ${i + 1}`} disabled={!canManage} width="w-12" onCommit={(v) => void commit(r.id, { maidens: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.runs_conceded} ariaLabel={`Runs conceded ${i + 1}`} disabled={!canManage} onCommit={(v) => void commit(r.id, { runs_conceded: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.wickets} ariaLabel={`Wickets ${i + 1}`} disabled={!canManage} width="w-12" onCommit={(v) => void commit(r.id, { wickets: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.wides} ariaLabel={`Wides ${i + 1}`} disabled={!canManage} width="w-12" onCommit={(v) => void commit(r.id, { wides: v })} /></td>
-              <td className="px-1 py-1"><NumCell value={r.noballs} ariaLabel={`No-balls ${i + 1}`} disabled={!canManage} width="w-12" onCommit={(v) => void commit(r.id, { noballs: v })} /></td>
+              <td className="px-1 py-1 text-center"><NumCell value={r.maidens} ariaLabel={`Maidens ${i + 1}`} disabled={!canManage} width="w-12" inputRef={nav.register(i, 1)} onKeyDown={nav.onKeyDown(i, 1)} onCommit={(v) => void commit(r.id, { maidens: v })} /></td>
+              <td className="px-1 py-1 text-center"><NumCell value={r.runs_conceded} ariaLabel={`Runs conceded ${i + 1}`} disabled={!canManage} inputRef={nav.register(i, 2)} onKeyDown={nav.onKeyDown(i, 2)} onCommit={(v) => void commit(r.id, { runs_conceded: v })} /></td>
+              <td className="px-1 py-1 text-center"><NumCell value={r.wickets} ariaLabel={`Wickets ${i + 1}`} disabled={!canManage} width="w-12" inputRef={nav.register(i, 3)} onKeyDown={nav.onKeyDown(i, 3)} onCommit={(v) => void commit(r.id, { wickets: v })} /></td>
+              <td className="px-1 py-1 text-center"><NumCell value={r.wides} ariaLabel={`Wides ${i + 1}`} disabled={!canManage} width="w-12" inputRef={nav.register(i, 4)} onKeyDown={nav.onKeyDown(i, 4)} onCommit={(v) => void commit(r.id, { wides: v })} /></td>
+              <td className="px-1 py-1 text-center"><NumCell value={r.noballs} ariaLabel={`No-balls ${i + 1}`} disabled={!canManage} width="w-12" inputRef={nav.register(i, 5)} onKeyDown={nav.onKeyDown(i, 5)} onCommit={(v) => void commit(r.id, { noballs: v })} /></td>
+              <td className="px-1 py-1 text-center"><NumCell value={r.hat_tricks} ariaLabel={`Hat-tricks ${i + 1}`} disabled={!canManage} width="w-12" inputRef={nav.register(i, 6)} onKeyDown={nav.onKeyDown(i, 6)} onCommit={(v) => void commit(r.id, { hat_tricks: v })} /></td>
               {canManage && (
                 <td className="px-1 py-1">
                   <button aria-label={`Remove bowler ${i + 1}`} onClick={() => void remove(r.id)}
@@ -462,12 +523,12 @@ export function BowlingGrid(ctx: GridCtx) {
             </tr>
           ))}
           {rows.length === 0 && (
-            <tr><td colSpan={8} className="px-1 py-3 text-sm text-muted-foreground">No bowlers recorded.</td></tr>
+            <tr><td colSpan={9} className="px-1 py-3 text-sm text-muted-foreground">No bowlers recorded.</td></tr>
           )}
         </tbody>
         {rows.length > 0 && (
           <tfoot>
-            <tr className="border-t-2 border-border font-semibold">
+            <tr className="border-t-2 border-border bg-muted/30 font-semibold">
               <td className="px-1 py-1 text-xs uppercase text-muted-foreground">Total</td>
               <td className={tdTot}>{tOvers ?? "—"}</td>
               <td className={tdTot}>{tM ?? "—"}</td>
@@ -475,15 +536,33 @@ export function BowlingGrid(ctx: GridCtx) {
               <td className={tdTot}>{tW ?? "—"}</td>
               <td className={tdTot}>{tWd ?? "—"}</td>
               <td className={tdTot}>{tNb ?? "—"}</td>
+              <td className={tdTot}>{tHt ?? "—"}</td>
               {canManage && <td />}
             </tr>
           </tfoot>
         )}
       </table>
+      {(canManage || unassigned != null) && ctx.onInningsPatch && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">Run-outs / unassigned wickets</span>
+            <input aria-label="Run-outs / unassigned wickets" inputMode="numeric" placeholder="—" disabled={!canManage}
+              defaultValue={unassigned == null ? "" : String(unassigned)}
+              onBlur={(e) => {
+                const s = e.target.value.trim();
+                const v = s === "" ? null : /^\d+$/.test(s) ? Number.parseInt(s, 10) : null;
+                if (v !== unassigned) void ctx.onInningsPatch?.({ unassigned_wickets: v });
+              }}
+              className="w-16 h-8 rounded-[var(--radius-app)] border border-border bg-card px-2 text-center text-sm tabular-nums placeholder:italic placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus:border-brand focus:bg-brand/5 disabled:opacity-50" />
+          </label>
+          <span className="text-xs text-muted-foreground opacity-70">wickets not credited to a bowler (run-outs, etc.)</span>
+        </div>
+      )}
       {rows.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>Byes + Leg byes: <span className="tabular-nums text-foreground">{byeslb}</span></span>
           <span>Innings runs (bowling R + byes/leg byes): <span className="tabular-nums font-medium text-foreground">{inningsRuns ?? "—"}</span> <span className="opacity-70">— should match the batting total</span></span>
+          <span>Wickets (bowling W + run-outs): <span className={`tabular-nums font-medium ${wicketsFallen != null && wicketsFallen > 10 ? "text-danger" : "text-foreground"}`}>{wicketsFallen ?? "—"}</span> <span className="opacity-70">— wickets fallen (max 10)</span></span>
         </div>
       )}
       {canManage && (
@@ -533,7 +612,7 @@ export function FowGrid(ctx: GridCtx) {
     <div className="overflow-x-auto">
       <table className="w-full min-w-[520px] border-collapse text-sm">
         <thead>
-          <tr className="text-left text-xs uppercase text-muted-foreground">
+          <tr className="border-b border-border bg-muted/40 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
             <th className="px-1 py-1">Wkt</th>
             <th className="px-1 py-1">Score</th>
             <th className="px-1 py-1">Batter out</th>
@@ -542,7 +621,7 @@ export function FowGrid(ctx: GridCtx) {
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id} className="border-t border-border">
+            <tr key={r.id} className="border-t border-border transition-colors hover:bg-muted/30">
               <td className="px-1 py-1"><NumCell value={r.wicket_number} ariaLabel={`Wicket number ${i + 1}`} disabled={!canManage} width="w-12"
                 invalid={issues.duplicateWicketIds.has(r.id)} invalidTitle="This wicket number is used by another fall of wicket."
                 onCommit={(v) => void commit(r.id, { wicket_number: v })} /></td>
@@ -611,7 +690,7 @@ export function PartnershipsGrid(ctx: GridCtx) {
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] border-collapse text-sm">
         <thead>
-          <tr className="text-left text-xs uppercase text-muted-foreground">
+          <tr className="border-b border-border bg-muted/40 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
             <th className="px-1 py-1">Wkt</th>
             <th className="px-1 py-1">Runs</th>
             <th className="px-1 py-1">Batter 1</th>
@@ -624,7 +703,7 @@ export function PartnershipsGrid(ctx: GridCtx) {
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id} className="border-t border-border">
+            <tr key={r.id} className="border-t border-border transition-colors hover:bg-muted/30">
               <td className="px-1 py-1"><NumCell value={r.wicket_number} ariaLabel={`Partnership wicket ${i + 1}`} disabled={!canManage} width="w-12" onCommit={(v) => void commit(r.id, { wicket_number: v })} /></td>
               <td className="px-1 py-1"><NumCell value={r.runs} ariaLabel={`Partnership runs ${i + 1}`} disabled={!canManage} onCommit={(v) => void commit(r.id, { runs: v })} /></td>
               <td className="min-w-[150px] px-1 py-1">

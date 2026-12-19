@@ -21,12 +21,12 @@ from dataclasses import dataclass
 from typing import Any
 
 # --- Server identity ---
-SERVER_VERSION = "1.0.0-beta.1"
+SERVER_VERSION = "1.0.0-beta.15"
 API_VERSION = 1
 
 # --- Database schema the server code expects (keep in step with the Alembic head) ---
-DB_SCHEMA_HEAD = "0071_cricsheet_backfill"
-DB_SCHEMA_LEVEL = 71
+DB_SCHEMA_HEAD = "0075_workspace_github_connect"
+DB_SCHEMA_LEVEL = 75
 
 # --- Desktop client compatibility rules (explicit; never inferred) ---
 # A desktop older than MIN_DESKTOP_VERSION must update before it may operate.

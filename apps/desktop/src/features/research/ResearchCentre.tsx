@@ -10,6 +10,7 @@
 import { CalendarRange, ClipboardCheck, FileText, FolderGit2, Globe, Library, ListChecks, Newspaper, RefreshCw, ScrollText, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { ClippingScorecard } from "./ClippingScorecard";
 import { DataQuality } from "./DataQuality";
 import { InternetSearch } from "./InternetSearch";
 import { NewspaperSearch } from "./NewspaperSearch";
@@ -36,6 +37,7 @@ import {
   type SeasonCompletenessRow,
 } from "../../lib/api";
 import { can } from "../../lib/permissions";
+import { useToast } from "../../lib/toast";
 import { NoWorkspace, useManage } from "../manage/_shared";
 
 type Tab = "internet" | "overview" | "seasons" | "sources" | "newspapers" | "timeline" | "gaps" | "review" | "dataquality" | "projects" | "tasks";
@@ -88,7 +90,7 @@ export function ResearchCentre() {
   const [gapsTotal, setGapsTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadFor = useCallback(async (which: Tab) => {
     if (!workspaceId) return;
@@ -123,10 +125,9 @@ export function ResearchCentre() {
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true);
     setError(null);
-    setFlash(null);
     try {
       await fn();
-      setFlash(msg);
+      toast.success(msg);
       await loadFor(tab);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Action failed.");
@@ -138,10 +139,9 @@ export function ResearchCentre() {
   const uploadFile = async (sourceId: string, file: File) => {
     setBusy(true);
     setError(null);
-    setFlash(null);
     try {
       const r = await api.researchUploadSourceFile(workspaceId, sourceId, file);
-      setFlash(r.duplicate_of
+      toast.success(r.duplicate_of
         ? "Document uploaded — identical content already exists on another source."
         : "Document uploaded.");
       await loadFor("sources");
@@ -155,7 +155,7 @@ export function ResearchCentre() {
   const navItem = (key: Tab, label: string, icon: React.ReactNode, badge?: number) => (
     <button
       type="button"
-      onClick={() => { setTab(key); setError(null); setFlash(null); }}
+      onClick={() => { setTab(key); setError(null); }}
       aria-current={tab === key ? "page" : undefined}
       className={`flex w-full items-center gap-2 rounded-[var(--radius-app)] border px-3 py-2 text-left text-sm transition-colors ${
         tab === key
@@ -178,9 +178,6 @@ export function ResearchCentre() {
         {error && (
           <p className="rounded-[var(--radius-app)] border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>
         )}
-        {flash && (
-          <p className="rounded-[var(--radius-app)] border border-success/40 bg-success/5 px-3 py-2 text-sm text-success">{flash}</p>
-        )}
 
         {/* Hero — workspace identity + the primary action, always one click away */}
         <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-app)] border border-border bg-gradient-to-br from-brand/10 to-transparent p-4">
@@ -197,7 +194,7 @@ export function ResearchCentre() {
               {activeJobs} running
             </Badge>
           )}
-          <Button className="gap-1.5" onClick={() => { setTab("internet"); setError(null); setFlash(null); }}>
+          <Button className="gap-1.5" onClick={() => { setTab("internet"); setError(null); }}>
             <Globe className="h-4 w-4" aria-hidden /> Search the Internet
           </Button>
         </div>
@@ -277,7 +274,7 @@ export function ResearchCentre() {
           return (
           <>
             <DashboardLauncher workspaceId={workspaceId}
-              onStarted={() => { setTab("internet"); setFlash("Research started — follow it in Discover Records."); }}
+              onStarted={() => { setTab("internet"); toast.success("Research started — follow it in Discover Records."); }}
               onError={(m) => setError(m)} />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {metric("Verified matches", dash.verified, "success", () => setTab("review"))}
@@ -351,7 +348,7 @@ export function ResearchCentre() {
           <Card>
             <CardContent className="flex flex-col gap-3">
               <h3 className="text-sm font-semibold">Newspaper Search</h3>
-              <NewspaperSearch workspaceId={workspaceId} onSaved={(m) => setFlash(m)} />
+              <NewspaperSearch workspaceId={workspaceId} onSaved={(m) => toast.success(m)} />
             </CardContent>
           </Card>
         )}
@@ -383,6 +380,10 @@ export function ResearchCentre() {
           const cats = Object.entries(gaps) as [string, GapCategory][];
           const totalGaps = cats.reduce((a, [, c]) => a + c.count, 0);
           const top = [...cats].filter(([, c]) => c.count > 0).sort((a, b) => b[1].count - a[1].count);
+          // Gap kinds that map to a Matches-list filter, so a gap row can jump straight to those matches.
+          const GAP_ISSUE: Record<string, string> = {
+            matches_without_result: "no_result", draft_scorecards: "unverified", disputed_matches: "disputed",
+          };
           const subBtn = (key: typeof gapsSub, label: string) => (
             <button type="button" onClick={() => setGapsSub(key)}
               className={`rounded-[var(--radius-app)] border px-3 py-1 text-xs ${gapsSub === key ? "border-brand bg-brand/10 font-medium text-brand" : "border-border text-muted-foreground hover:text-foreground"}`}>
@@ -411,11 +412,18 @@ export function ResearchCentre() {
                     <div key={key} className="flex items-center gap-2 rounded-[var(--radius-app)] border border-border px-3 py-2 text-sm">
                       <span className="font-medium">{key.replace(/_/g, " ")}</span>
                       <Badge variant="warning">{cat.count}</Badge>
-                      <Button size="sm" variant="outline" className="ml-auto" disabled={busy}
-                        onClick={() => void act(() => api.researchCreateTask(workspaceId,
-                          { title: `Address: ${key.replace(/_/g, " ")}`, gap_kind: key }), "Research task created.")}>
-                        Create task
-                      </Button>
+                      <div className="ml-auto flex gap-1">
+                        {GAP_ISSUE[key] && (
+                          <Button size="sm" variant="outline" onClick={() => navigate(`/matches?issue=${GAP_ISSUE[key]}`)}>
+                            View matches
+                          </Button>
+                        )}
+                        <Button size="sm" variant="outline" disabled={busy}
+                          onClick={() => void act(() => api.researchCreateTask(workspaceId,
+                            { title: `Address: ${key.replace(/_/g, " ")}`, gap_kind: key }), "Research task created.")}>
+                          Create task
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1013,6 +1021,7 @@ function SourceRow({ workspaceId, source, busy, onUpload, onExtract }: {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [clippingFor, setClippingFor] = useState<string | null>(null);
 
   const viewDoc = async () => {
     try {
@@ -1093,9 +1102,26 @@ function SourceRow({ workspaceId, source, busy, onUpload, onExtract }: {
                 className="w-full rounded-[var(--radius-app)] border border-border bg-background p-2"
                 placeholder="Type or correct the transcription here"
               />
-              <Button size="sm" className="self-start" disabled={saving} onClick={() => void saveCorrection(e.id)}>
-                Save transcription
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" disabled={saving} onClick={() => void saveCorrection(e.id)}>
+                  Save transcription
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={saving || !(draft[e.id] ?? "").trim()}
+                  onClick={() => setClippingFor((cur) => (cur === e.id ? null : e.id))}
+                >
+                  {clippingFor === e.id ? "Hide clipping draft" : "Create scorecard from clipping"}
+                </Button>
+              </div>
+              {clippingFor === e.id && (
+                <ClippingScorecard
+                  workspaceId={workspaceId}
+                  initialText={draft[e.id] ?? ""}
+                  onClose={() => setClippingFor(null)}
+                />
+              )}
             </div>
           ))}
           {msg && <p className="text-xs text-success">{msg}</p>}

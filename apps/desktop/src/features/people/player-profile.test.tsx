@@ -5,7 +5,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 const H = vi.hoisted(() => ({
-  profileFull: vi.fn(), getProfile: vi.fn(), profileMatches: vi.fn(), personPhotoUrl: vi.fn(), profilePdfUrl: vi.fn(),
+  profileFull: vi.fn(), getProfile: vi.fn(), profileMatches: vi.fn().mockResolvedValue([]), personPhotoUrl: vi.fn(), profilePdfUrl: vi.fn(),
+  profileAnalysis: vi.fn().mockResolvedValue(null), orgLogoObjectUrl: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("../../lib/workspace-context", () => ({ useWorkspace: () => ({ current: { id: "w1", name: "RMCC" } }) }));
@@ -15,7 +16,23 @@ vi.mock("../../components/layout/AppShell", () => ({
   AppShell: ({ children }: { children: import("react").ReactNode }) => <div>{children}</div>,
 }));
 
-import { PlayerProfile } from "./PlayerProfile";
+import { PlayerProfile, collapseBadgeLadders } from "./PlayerProfile";
+
+describe("collapseBadgeLadders", () => {
+  it("keeps only the highest milestone per ladder, but every count badge", () => {
+    const out = collapseBadgeLadders([
+      { label: "100 career runs", category: "runs", state: "achieved_confirmed" },
+      { label: "500 career runs", category: "runs", state: "achieved_confirmed" },
+      { label: "10 career wickets", category: "wickets", state: "achieved_confirmed" },
+      { label: "50 career wickets", category: "wickets", state: "achieved_confirmed" },
+      { label: "8× Five-Wicket Innings", category: "bowling", state: "achieved_confirmed" },
+      { label: "1× Hat-trick", category: "bowling", state: "achieved_confirmed" },
+    ]);
+    expect(out.map((b) => b.label)).toEqual([
+      "500 career runs", "50 career wickets", "8× Five-Wicket Innings", "1× Hat-trick",
+    ]);
+  });
+});
 
 const FULL = {
   person_id: "p1",
@@ -56,8 +73,9 @@ describe("PlayerProfile", () => {
     expect(screen.getByText(/Leading Run Scorer 2024\/25/)).toBeTruthy();   // season leadership badge
     expect(screen.getByText("2× premierships")).toBeTruthy();
     expect(screen.getAllByText("1,850".replace(",", "") === "1850" ? "1850" : "1850").length).toBeGreaterThan(0);
-    // known-minimum indicator present on runs
-    expect(screen.getAllByText("min.").length).toBeGreaterThan(0);
+    // the "known min." / "min." tag was removed from the UI (noise); it must not render
+    expect(screen.queryByText("min.")).toBeNull();
+    expect(screen.queryByText("known min.")).toBeNull();
   });
 
   it("renders career charts on the Seasons tab and the Grand Finals section", async () => {

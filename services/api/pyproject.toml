@@ -14,6 +14,14 @@ dependencies = [
     "argon2-cffi>=23.1.0",
     "cryptography>=43.0.0",
     "pillow>=10.4.0",
+    # Image maths for OCR pre-processing (Otsu binarisation + deskew in research/extraction.py). Without
+    # it those steps silently fall back to a plain sharpen, so it is a real runtime dependency — a fresh
+    # install (CI and the container image) needs it declared, not just the dev machine.
+    "numpy>=1.26.0",
+    # OCR bridge to a locally-installed Tesseract binary (Research Centre source extraction). Pure
+    # Python and optional at runtime — extraction.default_engine() falls back to manual transcription
+    # when the Tesseract binary is absent, so this never forces a cloud/paid dependency.
+    "pytesseract>=0.3.10",
     "python-multipart>=0.0.9",
     "openpyxl>=3.1.0",
     "defusedxml>=0.7.1",
@@ -29,7 +37,14 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.2.0",
-    "ruff>=0.6.0",
+    # Pinned so CI lints deterministically — an unpinned ruff would pull a newer default
+    # rule set and fail CI on rules the code was never checked against.
+    "ruff==0.17.1",
+]
+# S3-compatible object storage (the 's3' media provider). Optional and NOT bundled in the desktop build;
+# installed in the cloud/container image. The provider degrades gracefully when boto3 is absent.
+s3 = [
+    "boto3>=1.34.0",
 ]
 
 [build-system]

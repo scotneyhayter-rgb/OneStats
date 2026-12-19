@@ -111,19 +111,28 @@ def _highest_and_bbi(conn: Connection, workspace_id: UUID, person_id: UUID,
     return highest_not_out, best_bowling
 
 
-def season_breakdown(conn: Connection, workspace_id: UUID, person_id: UUID) -> list[dict[str, Any]]:
+def season_breakdown(conn: Connection, workspace_id: UUID, person_id: UUID,
+                     organisation_id: UUID | None = None) -> list[dict[str, Any]]:
     """Per-season career line. Seasons the player appeared in, each with that season's figures (not
-    combined across seasons; a player in two grades in one season is aggregated for the season line)."""
+    combined across seasons; a player in two grades in one season is aggregated for the season line).
+    ``organisation_id`` restricts the line to seasons (and figures) for that one club."""
     ids = _merge_ids(conn, person_id)
+    params: dict[str, Any] = {"w": workspace_id, "ids": ids}
+    org_scope = ""
+    if organisation_id is not None:
+        org_scope = " AND c.team_id IN (SELECT id FROM team WHERE organisation_id = :org)"
+        params["org"] = organisation_id
     seasons = conn.execute(
         text("SELECT DISTINCT s.id, s.label, s.start_date FROM season s JOIN match_stat_contribution c "
-             "ON c.season_id = s.id WHERE c.workspace_id = :w AND c.subject_id = ANY(CAST(:ids AS uuid[])) "
-             "ORDER BY s.start_date NULLS LAST, s.label"),
-        {"w": workspace_id, "ids": ids},
+             "ON c.season_id = s.id WHERE c.workspace_id = :w AND c.subject_id = ANY(CAST(:ids AS uuid[]))"
+             + org_scope + " ORDER BY s.start_date NULLS LAST, s.label"),
+        params,
     ).mappings().all()
     out = []
     for s in seasons:
-        f = {"workspace_id": workspace_id, "season_id": s["id"]}
+        f: dict[str, Any] = {"workspace_id": workspace_id, "season_id": s["id"]}
+        if organisation_id is not None:
+            f["organisation_id"] = organisation_id
         bat = engine.person_batting(conn, f, person_id)
         bowl = engine.person_bowling(conn, f, person_id)
         field = engine.person_fielding(conn, f, person_id)
@@ -137,10 +146,17 @@ def season_breakdown(conn: Connection, workspace_id: UUID, person_id: UUID) -> l
     return out
 
 
-def match_history(conn: Connection, workspace_id: UUID, person_id: UUID, *, limit: int = 500) -> list[dict[str, Any]]:
+def match_history(conn: Connection, workspace_id: UUID, person_id: UUID, *, limit: int = 500,
+                  organisation_id: UUID | None = None) -> list[dict[str, Any]]:
     """Match-by-match career: each match the player featured in, with their batting/bowling/fielding line,
-    captaincy flag, opposition/venue/result. Missing figures are left null (not shown as zero)."""
+    captaincy flag, opposition/venue/result. Missing figures are left null (not shown as zero).
+    ``organisation_id`` restricts the list to matches the player featured in for that one club."""
     ids = _merge_ids(conn, person_id)
+    params: dict[str, Any] = {"w": workspace_id, "ids": ids, "lim": limit}
+    org_scope = ""
+    if organisation_id is not None:
+        org_scope = " AND team_id IN (SELECT id FROM team WHERE organisation_id = :org)"
+        params["org"] = organisation_id
     rows = conn.execute(
         text(
             "SELECT m.id, m.match_date, m.classification, m.result_type, m.competition_id, "
@@ -151,13 +167,20 @@ def match_history(conn: Connection, workspace_id: UUID, person_id: UUID, *, limi
             "  (SELECT metrics FROM match_stat_contribution x WHERE x.match_id = m.id AND x.calculator='player_fielding' "
             "     AND x.subject_id = ANY(CAST(:ids AS uuid[])) LIMIT 1) AS field, "
             "  EXISTS (SELECT 1 FROM match_stat_contribution x WHERE x.match_id = m.id AND x.calculator='player_captaincy' "
-            "     AND x.subject_id = ANY(CAST(:ids AS uuid[]))) AS captained "
+            "     AND x.subject_id = ANY(CAST(:ids AS uuid[]))) AS captained, "
+            "  (SELECT metrics->>'result' FROM match_stat_contribution x WHERE x.match_id = m.id "
+            "     AND x.calculator='player_appearance' AND x.subject_id = ANY(CAST(:ids AS uuid[])) LIMIT 1) AS result, "
+            "  (SELECT name FROM venue WHERE id = m.venue_id) AS ground, "
+            "  (SELECT coalesce(nullif(o.short_name,''), o.name) FROM match_team mt JOIN team t ON t.id = mt.team_id "
+            "     JOIN organisation o ON o.id = t.organisation_id WHERE mt.match_id = m.id AND mt.team_id <> "
+            "     (SELECT team_id FROM match_stat_contribution x2 WHERE x2.match_id = m.id "
+            "        AND x2.subject_id = ANY(CAST(:ids AS uuid[])) AND x2.team_id IS NOT NULL LIMIT 1) LIMIT 1) AS opposition "
             "FROM match m WHERE m.workspace_id = :w AND m.id IN ("
             "   SELECT DISTINCT match_id FROM match_stat_contribution WHERE workspace_id = :w "
-            "     AND subject_id = ANY(CAST(:ids AS uuid[]))) "
+            "     AND subject_id = ANY(CAST(:ids AS uuid[]))" + org_scope + ") "
             "ORDER BY m.match_date DESC NULLS LAST LIMIT :lim"
         ),
-        {"w": workspace_id, "ids": ids, "lim": limit},
+        params,
     ).mappings().all()
     out = []
     for r in rows:
@@ -171,7 +194,8 @@ def match_history(conn: Connection, workspace_id: UUID, person_id: UUID, *, limi
             "runs": bat.get("runs"), "balls": bat.get("balls"), "out": bool(bat.get("dismissed")) if bat else None,
             "wickets": bowl.get("wickets"), "runs_conceded": bowl.get("runs"),
             "catches": field.get("catches"), "stumpings": field.get("stumpings"), "run_outs": field.get("run_outs"),
-            "captained": bool(r["captained"]),
+            "captained": bool(r["captained"]), "result": r["result"],
+            "ground": r["ground"], "opposition": r["opposition"],
         })
     return out
 
@@ -188,6 +212,23 @@ def clubs_and_teams(conn: Connection, workspace_id: UUID, person_id: UUID) -> li
     ).mappings().all()
     return [{"team_id": str(r["team_id"]), "team": r["team"], "org_id": str(r["org_id"]), "club": r["club"]}
             for r in rows]
+
+
+def first_match_by_org(conn: Connection, workspace_id: UUID, person_id: UUID) -> dict[str, str]:
+    """The earliest recorded match date the player appeared in for each organisation (club), as
+    ``{org_id: 'YYYY-MM-DD'}``. Used to derive an affiliation's effective start when its own date is
+    unknown — a player's time at a club begins, at the latest, at their first match for it. Approved or
+    not: this is the recorded appearance history, the same basis as ``clubs_and_teams``."""
+    ids = _merge_ids(conn, person_id)
+    rows = conn.execute(
+        text("SELECT o.id AS org_id, MIN(m.match_date) AS first_match "
+             "FROM match_stat_contribution c JOIN team t ON t.id = c.team_id "
+             "JOIN organisation o ON o.id = t.organisation_id JOIN match m ON m.id = c.match_id "
+             "WHERE c.workspace_id = :w AND c.subject_id = ANY(CAST(:ids AS uuid[])) AND c.team_id IS NOT NULL "
+             "GROUP BY o.id"),
+        {"w": workspace_id, "ids": ids},
+    ).mappings().all()
+    return {str(r["org_id"]): r["first_match"].isoformat() for r in rows if r["first_match"] is not None}
 
 
 def records_held(conn: Connection, workspace_id: UUID, person_id: UUID) -> list[dict[str, Any]]:
@@ -320,12 +361,12 @@ def full_profile(conn: Connection, workspace_id: UUID, person_id: UUID, *, compe
         "span": career_matches_span(conn, workspace_id, person_id, organisation_id=organisation_id),
         "career": career_summary(conn, workspace_id, person_id, competition_id=competition_id,
                                  season_id=season_id, organisation_id=organisation_id),
-        "seasons": season_breakdown(conn, workspace_id, person_id),
+        "seasons": season_breakdown(conn, workspace_id, person_id, organisation_id=organisation_id),
         "clubs": clubs_and_teams(conn, workspace_id, person_id),
         "records": records_held(conn, workspace_id, person_id),
         "season_leaderships": season_leaderships(conn, workspace_id, person_id),
         "grand_finals": grand_finals(conn, workspace_id, person_id, organisation_id=organisation_id),
-        "milestones": milestones.person_milestones(conn, workspace_id, person_id),
+        "milestones": milestones.person_milestones(conn, workspace_id, person_id, organisation_id=organisation_id),
         "badges": badges.person_badges(conn, workspace_id, person_id),
         "honours": [{k: (str(v) if isinstance(v, UUID) else v) for k, v in h.items()}
                     for h in honours.list_honours(conn, workspace_id, person_id=person_id)],

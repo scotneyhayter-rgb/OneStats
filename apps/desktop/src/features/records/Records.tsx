@@ -14,6 +14,7 @@ import { Select } from "../../components/ui/select";
 import { api, ApiError, type Organisation, type RecordCategory } from "../../lib/api";
 import { openBlobUrl } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-context";
+import { OrganisationTrophyCabinet } from "../awards/OrganisationTrophyCabinet";
 
 type Seasonal = Awaited<ReturnType<typeof api.recordsSeasonal>>;
 type Upcoming = Awaited<ReturnType<typeof api.recordsUpcoming>>;
@@ -43,6 +44,8 @@ export function Records() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [clubMode, setClubMode] = useState<"primary" | "global">("primary");
+  // Organisation Trophy Cabinet target (defaults to the first club; switchable when several exist).
+  const [cabinetOrgId, setCabinetOrgId] = useState<string>("");
   // the "club lens" — restrict every record to one club's performances. "" = all clubs. Remembered.
   const [orgId, setOrgId] = useState<string>(() => {
     try { return localStorage.getItem(CLUB_LENS_KEY) ?? ""; } catch { return ""; }
@@ -66,7 +69,7 @@ export function Records() {
       const [a, s, u, w, h] = await Promise.all([
         api.recordsAllTime(current.id, { club_mode: clubMode, organisation_id: org }),
         api.recordsSeasonal(current.id), api.recordsUpcoming(current.id, undefined, org),
-        api.recordsPartnershipsByWicket(current.id, org), api.recordsHonours(current.id),
+        api.recordsPartnershipsByWicket(current.id, org), api.recordsHonoraryMembers(current.id),
       ]);
       setAll(a);
       setSeasonal(s);
@@ -129,6 +132,23 @@ export function Records() {
           </Button>
         </div>
 
+        {clubs.length > 0 && (
+          <div className="flex flex-col gap-2">
+            {clubs.length > 1 && (
+              <div className="flex items-center gap-2">
+                <label className="text-xs text-muted-foreground">Cabinet for</label>
+                <Select value={cabinetOrgId || clubs[0].id} onChange={(e) => setCabinetOrgId(e.target.value)}
+                  className="h-8 w-auto">
+                  {clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </Select>
+              </div>
+            )}
+            <OrganisationTrophyCabinet
+              organisationId={cabinetOrgId || clubs[0].id}
+              organisationName={clubs.find((c) => c.id === (cabinetOrgId || clubs[0].id))?.name} />
+          </div>
+        )}
+
         <Card><CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">All-time record holders</h3>
@@ -174,7 +194,6 @@ export function Records() {
                       <span className="text-lg font-semibold">{c.holder?.player}</span>
                       <span className="text-xl font-bold tabular-nums text-brand">{c.value}</span>
                       {c.holder?.tied && <Badge variant="muted">tied</Badge>}
-                      {c.holder?.known_minimum && <Badge variant="warning">known min.</Badge>}
                     </div>
                     {c.holder?.club && <span className="text-xs text-muted-foreground">{c.holder.club}</span>}
                     {expanded === key && (
@@ -245,7 +264,11 @@ export function Records() {
           {honours.map((h, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
               <Badge variant="muted">{String(h.honour_type).replace(/_/g, " ")}</Badge>
-              <span className="font-medium">{String(h.title)}</span>
+              {h.person_id
+                ? <Link to={`/people/${String(h.person_id)}`} className="font-medium hover:text-brand hover:underline">{String(h.person ?? h.title)}</Link>
+                : <span className="font-medium">{String(h.title)}</span>}
+              {h.person && h.title && String(h.title) !== String(h.person)
+                ? <span className="text-muted-foreground">— {String(h.title)}</span> : null}
               {h.awarded_season ? <span className="text-xs text-muted-foreground">{String(h.awarded_season)}</span> : null}
             </div>
           ))}

@@ -4,23 +4,46 @@
  * numeric columns, fixed decimals, sticky header, client-side sorting, qualification-aware.
  */
 import { Download, RefreshCw, Save, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { AppShell } from "../../components/layout/AppShell";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
+import { TableSkeleton } from "../../components/states/States";
+import { Modal } from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
-import { api, ApiError, type Competition, type Grade, type Organisation, type Season, type StatColumn, type StatReport, type Team, type Venue } from "../../lib/api";
-import { openBlobUrl } from "../../lib/utils";
+import { useToast } from "../../lib/toast";
+import { api, ApiError, type CatalogueReport, type Competition, type Grade, type Organisation, type ReportCatalogue as Catalogue, type Season, type StatColumn, type StatReport, type Team, type Venue } from "../../lib/api";
+import { matchScorecardPath, openBlobUrl, rowMatchId } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-context";
 
-const REPORTS = [
-  { key: "batting", label: "Batting" },
-  { key: "bowling", label: "Bowling" },
-  { key: "fielding", label: "Fielding & WK" },
-  { key: "captaincy", label: "Captaincy" },
-  { key: "participation", label: "Appearances" },
-  { key: "teams", label: "Teams" },
+// Each genre tab maps to one or more Report Catalogue categories, so opening a tab lists every report
+// in that genre (not just the default leaderboard). `cats` are the catalogue category labels to gather.
+const REPORTS: { key: string; label: string; cats: string[] }[] = [
+  { key: "batting", label: "Batting", cats: ["Batting"] },
+  { key: "bowling", label: "Bowling", cats: ["Bowling"] },
+  { key: "partnerships", label: "Partnerships", cats: ["Partnerships"] },
+  { key: "rankings", label: "Rankings", cats: ["Rankings"] },
+  { key: "fielding", label: "Fielding & WK", cats: ["Fielding", "Wicketkeeping"] },
+  { key: "captaincy", label: "Captaincy", cats: ["Captaincy"] },
+  { key: "participation", label: "Appearances", cats: ["Player Participation"] },
+  { key: "teams", label: "Teams", cats: ["Teams"] },
 ];
+
+// Sub-sections to cluster a genre's reports into, so each genre reads as a few tidy groups rather than
+// one flat wall. Derived from the report name (works across every genre), in display order.
+const REPORT_GROUP_ORDER = [
+  "Totals & tallies", "Averages & rates", "Records & highlights", "Single season or match", "Chronological",
+] as const;
+function reportGroup(name: string): (typeof REPORT_GROUP_ORDER)[number] {
+  const n = name.toLowerCase();
+  if (n.includes("chronological") || n.includes("on this day")) return "Chronological";
+  if (n.includes("in a season") || n.includes("in a match") || n.includes("in an innings")) return "Single season or match";
+  if (n.includes("average") || n.includes("strike rate") || n.includes("economy") || n.includes("%") || /\brate\b/.test(n)) return "Averages & rates";
+  if (n.startsWith("most ") || n.includes(" most ")) return "Totals & tallies";
+  return "Records & highlights";
+}
 
 const SPLITS = [
   { value: "", label: "All matches" },
@@ -38,7 +61,10 @@ function fmt(value: unknown, col: StatColumn): string {
 
 export function Statistics() {
   const { current } = useWorkspace();
-  const [report, setReport] = useState("batting");
+  const [report, setReport] = useState("batting");   // the active genre tab
+  const [cat, setCat] = useState<Catalogue | null>(null);
+  const [reportId, setReportId] = useState("");        // the specific report within the genre
+  const [reportFilter, setReportFilter] = useState(""); // live search over the genre's report list
   const [data, setData] = useState<StatReport | null>(null);
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [competitionId, setCompetitionId] = useState("");
@@ -61,14 +87,23 @@ export function Statistics() {
   const [venue, setVenue] = useState("");
   const [format, setFormat] = useState("");
   const [formats, setFormats] = useState<string[]>([]);
+  const [seasonLabel, setSeasonLabel] = useState("");       // cross-competition year filter
+  const [seasonLabels, setSeasonLabels] = useState<string[]>([]);
   const [minThreshold, setMinThreshold] = useState("");
   const [minInnings, setMinInnings] = useState("");   // user-adjustable qualification (batting/bowling)
+  // "On This Day" day filter: which calendar day (month+day, year-agnostic) the anniversary report keys off.
+  const [dayMode, setDayMode] = useState<"today" | "tomorrow" | "specific">("today");
+  const [specificDay, setSpecificDay] = useState("");   // yyyy-mm-dd from a date input; only month+day used
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Awaited<ReturnType<typeof api.statsSavedList>>>([]);
   const [selectedSaved, setSelectedSaved] = useState("");
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState("");
+  const toast = useToast();
+  const navigate = useNavigate();
 
   const loadSaved = useCallback(() => {
     if (current) api.statsSavedList(current.id).then(setSaved).catch(() => {});
@@ -76,6 +111,8 @@ export function Statistics() {
   useEffect(() => {
     if (current) api.listCompetitions(current.id).then(setCompetitions).catch(() => {});
     if (current) api.statsUsedFormats(current.id).then(setFormats).catch(() => setFormats([]));
+    if (current) api.statsUsedSeasons(current.id).then(setSeasonLabels).catch(() => setSeasonLabels([]));
+    if (current) api.statsCatalogue(current.id).then(setCat).catch(() => setCat(null));
     if (current) api.listOrganisations(current.id).then(setOrganisations).catch(() => setOrganisations([]));
     if (current) api.listTeams(current.id).then(setTeams).catch(() => setTeams([]));
     if (current) api.listVenues(current.id).then(setVenues).catch(() => setVenues([]));
@@ -117,7 +154,12 @@ export function Statistics() {
     const s = saved.find((x) => x.id === id);
     if (!s) return;
     const cfg = (s.config ?? {}) as Record<string, string | number>;
-    setReport(s.report);
+    // s.report may be a genre key (older saves) or a specific report id (newer saves). Restore the
+    // specific report and switch the genre tab to the one that contains it.
+    const savedCategory = (cat?.categories ?? []).find((c) => c.reports.some((rr) => rr.id === s.report))?.category;
+    const genre = REPORTS.find((g) => g.key === s.report || (savedCategory && g.cats.includes(savedCategory)))?.key;
+    setReport(genre ?? "batting");
+    setReportId((cat?.categories ?? []).some((c) => c.reports.some((rr) => rr.id === s.report)) ? s.report : "");
     setCompetitionId(String(cfg.competition_id ?? ""));
     setOrganisationId(String(cfg.organisation_id ?? ""));
     setTeamId(String(cfg.team_id ?? ""));
@@ -131,13 +173,11 @@ export function Statistics() {
     setMinInnings(String(cfg.min_innings ?? ""));
   };
 
-  const saveCurrent = async () => {
-    if (!current) return;
-    const name = window.prompt("Save this report as:");
-    if (!name) return;
+  const saveCurrent = async (name: string) => {
+    if (!current || !name.trim()) return;
     const config: Record<string, unknown> = { competition_id: competitionId || undefined,
       organisation_id: organisationId || undefined, grade_id: gradeId || undefined,
-      team_id: teamId || undefined, season_id: seasonId || undefined,
+      team_id: teamId || undefined, season_id: seasonId || undefined, season_label: seasonLabel || undefined,
       opposition_organisation_id: oppositionOrgId || undefined, venue_id: venueId || undefined,
       split: split || undefined, venue: venue || undefined, format: format || undefined };
     if (minThreshold) {
@@ -147,10 +187,12 @@ export function Statistics() {
     }
     if (minInnings && (report === "batting" || report === "bowling")) config.min_innings = Number(minInnings);
     try {
-      await api.statsSaveReport(current.id, { name, report, config });
+      await api.statsSaveReport(current.id, { name: name.trim(), report: reportId || report, config });
+      setSaveOpen(false); setSaveName("");
+      toast.success("Report saved.");
       loadSaved();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not save the report.");
+      toast.error(e instanceof ApiError ? e.message : "Could not save the report.");
     }
   };
 
@@ -159,11 +201,47 @@ export function Statistics() {
     try {
       await api.statsDeleteSaved(current.id, selectedSaved);
       setSelectedSaved("");
+      toast.success("Saved report deleted.");
       loadSaved();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not delete (only the owner may).");
+      toast.error(e instanceof ApiError ? e.message : "Could not delete (only the owner may).");
     }
   };
+
+  // Every report in the active genre (from the catalogue), so the tab lists the whole genre, not one report.
+  const genreReports = useMemo<CatalogueReport[]>(() => {
+    const cats = REPORTS.find((r) => r.key === report)?.cats ?? [];
+    return (cat?.categories ?? [])
+      .filter((c) => cats.includes(c.category))
+      .flatMap((c) => c.reports)
+      .filter((r) => r.id !== "capt_compare");   // a compare tool, not a leaderboard
+  }, [cat, report]);
+  // Live-filtered view of the genre's reports (by name or description), so a long genre is searchable.
+  const filteredGenreReports = useMemo<CatalogueReport[]>(() => {
+    const q = reportFilter.trim().toLowerCase();
+    if (!q) return genreReports;
+    return genreReports.filter((r) =>
+      r.name.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q));
+  }, [genreReports, reportFilter]);
+  // Cluster the (filtered) reports into their sub-sections, keeping only the non-empty ones in order.
+  const groupedReports = useMemo(() => {
+    const map = new Map<string, CatalogueReport[]>();
+    for (const r of filteredGenreReports) {
+      const g = reportGroup(r.name);
+      const arr = map.get(g) ?? [];
+      arr.push(r);
+      map.set(g, arr);
+    }
+    return REPORT_GROUP_ORDER.filter((g) => map.has(g)).map((g) => [g, map.get(g)!] as const);
+  }, [filteredGenreReports]);
+  // Default to the genre's first report (its primary leaderboard) and keep the pick within the genre.
+  useEffect(() => {
+    if (genreReports.length === 0) return;
+    if (!genreReports.some((r) => r.id === reportId)) setReportId(genreReports[0].id);
+  }, [genreReports, reportId]);
+
+  // "On This Day" reports accept a year-agnostic day filter (Today / Tomorrow / a chosen month+day).
+  const isOnThisDay = reportId === "bat_on_this_day" || reportId === "bowl_on_this_day";
 
   const query = useMemo(() => {
     const q: Record<string, string | number | undefined> = {
@@ -171,6 +249,7 @@ export function Statistics() {
       grade_id: gradeId || undefined, team_id: teamId || undefined, season_id: seasonId || undefined,
       opposition_organisation_id: oppositionOrgId || undefined, venue_id: venueId || undefined,
       split: split || undefined, venue: venue || undefined, format: format || undefined,
+      season_label: seasonLabel || undefined,
     };
     if (minThreshold) {
       if (report === "batting") q.min_runs = Number(minThreshold);
@@ -178,8 +257,27 @@ export function Statistics() {
       else if (report === "captaincy") q.min_eligible = Number(minThreshold);
     }
     if (minInnings && (report === "batting" || report === "bowling")) q.min_innings = Number(minInnings);
+    // On This Day: a year-agnostic month+day. "Today" (default) sends nothing, so behaviour is unchanged.
+    if (isOnThisDay && dayMode !== "today") {
+      let m: number | undefined;
+      let d: number | undefined;
+      if (dayMode === "tomorrow") {
+        const t = new Date();
+        t.setDate(t.getDate() + 1);
+        m = t.getMonth() + 1;
+        d = t.getDate();
+      } else if (dayMode === "specific" && specificDay) {
+        const parts = specificDay.split("-");   // yyyy-mm-dd
+        m = Number(parts[1]);
+        d = Number(parts[2]);
+      }
+      if (m && d) {
+        q.month = m;
+        q.day = d;
+      }
+    }
     return q;
-  }, [competitionId, organisationId, gradeId, teamId, oppositionOrgId, venueId, seasonId, split, venue, format, minThreshold, minInnings, report]);
+  }, [competitionId, organisationId, gradeId, teamId, oppositionOrgId, venueId, seasonId, seasonLabel, split, venue, format, minThreshold, minInnings, report, reportId, dayMode, specificDay]);
 
   const load = useCallback(async () => {
     if (!current) return;
@@ -190,14 +288,14 @@ export function Statistics() {
     setBusy(true);
     setError(null);
     try {
-      const d = await api.statsReport(current.id, report, query);
+      const d = await api.statsReport(current.id, reportId || report, query);
       if (seq === reqSeq.current) setData(d);
     } catch (e) {
       if (seq === reqSeq.current) setError(e instanceof ApiError ? e.message : "Could not load the report.");
     } finally {
       if (seq === reqSeq.current) setBusy(false);
     }
-  }, [current, report, query]);
+  }, [current, report, reportId, query]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -205,7 +303,7 @@ export function Statistics() {
   const exportPdf = async () => {
     if (!current) return;
     try {
-      openBlobUrl(await api.statsReportPdfUrl(current.id, report, query), `${report}.pdf`);
+      openBlobUrl(await api.statsReportPdfUrl(current.id, reportId || report, query), `${reportId || report}.pdf`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "PDF export failed.");
     }
@@ -245,7 +343,7 @@ export function Statistics() {
 
   const clearAll = () => {
     setCompetitionId(""); setGradeId(""); setSeasonId(""); setTeamId("");
-    setOppositionOrgId(""); setVenueId(""); setSplit(""); setVenue(""); setFormat("");
+    setOppositionOrgId(""); setVenueId(""); setSplit(""); setVenue(""); setFormat(""); setSeasonLabel("");
     setMinInnings(""); setMinThreshold("");   // club scope is the master default, left intact
   };
   // Active filters, shown as removable chips so a filtered report is never mistaken for all-time.
@@ -260,6 +358,7 @@ export function Statistics() {
     split && { label: SPLITS.find((s) => s.value === split)?.label ?? split, clear: () => setSplit("") },
     venue && { label: venue === "home" ? "Home only" : "Away only", clear: () => setVenue("") },
     format && { label: `Format: ${format}`, clear: () => setFormat("") },
+    seasonLabel && { label: `Season: ${seasonLabel}`, clear: () => setSeasonLabel("") },
     minInnings && (report === "batting" || report === "bowling") && { label: `Min innings: ${minInnings}`, clear: () => setMinInnings("") },
     minThreshold && { label: `${report === "batting" ? "Min runs" : report === "bowling" ? "Min wickets" : "Min eligible"}: ${minThreshold}`, clear: () => setMinThreshold("") },
   ].filter(Boolean) as { label: string; clear: () => void }[];
@@ -289,13 +388,52 @@ export function Statistics() {
 
         <div className="flex flex-wrap items-center gap-2">
           {REPORTS.map((r) => (
-            <button key={r.key} type="button" onClick={() => { setReport(r.key); setSortKey(null); }}
-              className={`rounded-[var(--radius-app)] border px-3 py-1.5 text-sm ${
-                report === r.key ? "border-brand bg-brand/10 font-medium text-brand" : "border-border text-muted-foreground"}`}>
+            <button key={r.key} type="button" onClick={() => { setReport(r.key); setSortKey(null); setReportFilter(""); }}
+              className={`rounded-[var(--radius-app)] border px-3 py-1.5 text-sm transition-colors ${
+                report === r.key ? "border-brand bg-brand/10 font-medium text-brand shadow-sm" : "border-border text-muted-foreground hover:border-brand/40 hover:text-foreground"}`}>
               {r.label}
             </button>
           ))}
         </div>
+
+        {genreReports.length > 1 && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">{REPORTS.find((r) => r.key === report)?.label} reports</span>
+              <div className="relative">
+                <Input value={reportFilter} onChange={(e) => setReportFilter(e.target.value)}
+                  placeholder="Filter reports…" className="h-7 w-52 pr-6 text-xs" />
+                {reportFilter && (
+                  <button type="button" aria-label="Clear filter" onClick={() => setReportFilter("")}
+                    className="absolute inset-y-0 right-1 flex items-center text-muted-foreground hover:text-foreground">×</button>
+                )}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {reportFilter ? `${filteredGenreReports.length} of ${genreReports.length}` : `${genreReports.length} reports`}
+              </span>
+            </div>
+            <div className="space-y-2">
+              {groupedReports.map(([g, items]) => (
+                <div key={g} className="space-y-1">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/80">{g}</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {items.map((r) => (
+                      <button key={r.id} type="button" title={r.description}
+                        onClick={() => { setReportId(r.id); setSortKey(null); }}
+                        className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                          (reportId || genreReports[0]?.id) === r.id ? "border-brand bg-brand/10 font-medium text-brand" : "border-border text-muted-foreground hover:border-brand/60 hover:bg-muted"}`}>
+                        {r.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {filteredGenreReports.length === 0 && (
+                <span className="text-xs text-muted-foreground">No reports match “{reportFilter}”.</span>
+              )}
+            </div>
+          </div>
+        )}
 
         <Card><CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap items-end gap-2 text-xs">
@@ -306,7 +444,7 @@ export function Statistics() {
                 {saved.map((s) => <option key={s.id} value={s.id}>{s.name}{s.shared ? " (shared)" : ""}</option>)}
               </Select>
             </label>
-            <Button size="sm" variant="outline" onClick={() => void saveCurrent()}>
+            <Button size="sm" variant="outline" onClick={() => { setSaveName(""); setSaveOpen(true); }}>
               <Save className="h-4 w-4" aria-hidden /> Save
             </Button>
             {selectedSaved && (
@@ -415,6 +553,32 @@ export function Statistics() {
                 </Select>
               </label>
             )}
+            {seasonLabels.length > 0 && (
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Season (year)</span>
+                <Select value={seasonLabel} onChange={(e) => setSeasonLabel(e.target.value)} className="w-32">
+                  <option value="">All years</option>
+                  {seasonLabels.map((s) => <option key={s} value={s}>{s}</option>)}
+                </Select>
+              </label>
+            )}
+            {isOnThisDay && (
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Day</span>
+                <Select value={dayMode} onChange={(e) => setDayMode(e.target.value as typeof dayMode)} className="w-32">
+                  <option value="today">Today</option>
+                  <option value="tomorrow">Tomorrow</option>
+                  <option value="specific">A specific day…</option>
+                </Select>
+              </label>
+            )}
+            {isOnThisDay && dayMode === "specific" && (
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Pick a day (year ignored)</span>
+                <input value={specificDay} onChange={(e) => setSpecificDay(e.target.value)} type="date"
+                  className="w-40 rounded-[var(--radius-app)] border border-border bg-background px-2 py-1" />
+              </label>
+            )}
             {(report === "batting" || report === "bowling") && (
               <label className="flex flex-col gap-1">
                 <span className="text-muted-foreground">Min innings</span>
@@ -453,7 +617,15 @@ export function Statistics() {
             </div>
           )}
 
-          <h3 className="text-sm font-semibold">{data?.title ?? "Report"}</h3>
+          <div className="flex items-baseline gap-2">
+            <h3 className="text-sm font-semibold">{data?.title ?? "Report"}</h3>
+            {data && data.rows.length > 0 && (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {data.rows.length} {data.rows.length === 1 ? "row" : "rows"}
+              </span>
+            )}
+          </div>
+          {busy && !data && <TableSkeleton rows={10} cols={8} />}
           {data && data.rows.length === 0 && (
             <p className="text-xs text-muted-foreground">No approved data for these filters yet.</p>
           )}
@@ -463,23 +635,39 @@ export function Statistics() {
                 <thead className="sticky top-0 bg-brand text-white">
                   <tr>
                     {data.columns.map((c) => (
-                      <th key={c.key} onClick={() => toggleSort(c.key)}
-                        className={`cursor-pointer whitespace-nowrap px-2 py-1.5 font-semibold ${c.align === "right" ? "text-right" : "text-left"}`}>
+                      <th key={c.key} scope="col"
+                        aria-sort={sortKey === c.key ? (sortDir === 1 ? "ascending" : "descending") : "none"}
+                        tabIndex={0} role="columnheader"
+                        onClick={() => toggleSort(c.key)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleSort(c.key); } }}
+                        title={`Sort by ${c.label}`}
+                        className={`cursor-pointer whitespace-nowrap px-2 py-1.5 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${c.align === "right" ? "text-right" : "text-left"}`}>
                         {c.label}{sortKey === c.key ? (sortDir === 1 ? " ▲" : " ▼") : ""}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r, i) => (
-                    <tr key={i} className={i % 2 ? "bg-muted/30" : ""}>
+                  {rows.map((r, i) => {
+                    const mid = rowMatchId(r);
+                    const go = () => { if (mid) navigate(matchScorecardPath(mid)); };
+                    return (
+                    <tr key={i}
+                      className={`transition-colors ${i % 2 ? "bg-muted/30" : ""} ${mid ? "cursor-pointer hover:bg-brand/10 focus-visible:bg-brand/10 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" : "hover:bg-brand/5"}`}
+                      {...(mid ? {
+                        role: "button" as const, tabIndex: 0,
+                        title: "Open this match's scorecard", "aria-label": "Open this match's scorecard",
+                        onClick: go,
+                        onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } },
+                      } : {})}>
                       {data.columns.map((c) => (
                         <td key={c.key} className={`whitespace-nowrap px-2 py-1 tabular-nums ${c.align === "right" ? "text-right" : "text-left"}`}>
                           {fmt(r[c.key], c)}
                         </td>
                       ))}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -490,6 +678,21 @@ export function Statistics() {
           </p>
         </CardContent></Card>
       </div>
+      {saveOpen && (
+        <Modal open title="Save report" onClose={() => setSaveOpen(false)} footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setSaveOpen(false)}>Cancel</Button>
+            <Button size="sm" disabled={!saveName.trim()} onClick={() => void saveCurrent(saveName)}>Save</Button>
+          </>
+        }>
+          <label className="flex flex-col gap-1 text-sm">Report name
+            <Input value={saveName} autoFocus placeholder="e.g. RMCC leading run scorers"
+              onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && saveName.trim()) void saveCurrent(saveName); }} />
+          </label>
+          <p className="mt-2 text-xs text-muted-foreground">Saves the current report with all its filters so you can reopen it later.</p>
+        </Modal>
+      )}
     </AppShell>
   );
 }

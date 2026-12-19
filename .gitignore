@@ -34,6 +34,7 @@ data-private/
 
 # === Python ===
 .venv/
+.venv-awards/
 venv/
 __pycache__/
 *.py[cod]

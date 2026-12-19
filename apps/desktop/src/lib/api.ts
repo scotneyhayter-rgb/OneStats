@@ -151,6 +151,7 @@ export interface PlayerAnalysis {
   partnership_totals: { partner: string; runs: number; stands: number; matches: number; best: number; average: number | null }[];
   dismissals: { how_out: { type: string; count: number }[]; dismissed_by: { player: string; count: number }[] };
   scores: { innings: { date: string | null; runs: number; not_out: boolean }[]; frequency: { range: string; count: number }[] };
+  spells: { innings: { date: string | null; wickets: number; runs: number | null }[]; frequency: { range: string; count: number }[] };
 }
 export interface PlayerFullProfile {
   person_id: string;
@@ -190,7 +191,7 @@ export interface PlayerFullProfile {
   };
   milestones: { metrics: Record<string, { label: string; total: number; known_minimum: boolean;
     milestones: { threshold: number; state: string }[]; next: { threshold: number; to_go: number } | null }> };
-  badges: { calculated: { label: string; source: string; state: string }[];
+  badges: { calculated: { label: string; category: string; source: string; state: string }[];
     awarded: { label: string; source: string; status?: string }[] };
   honours: Record<string, unknown>[];
 }
@@ -285,6 +286,38 @@ export interface Publication {
   public_path?: string;
   public_url?: string | null;
   json_path?: string;
+  json_url?: string | null;
+}
+export interface GithubConnection {
+  repo: string | null;
+  branch: string;
+  token_set: boolean;
+}
+export interface SkippedPublication {
+  id: string;
+  title: string;
+  reason: string;
+}
+export interface GithubPublishResult {
+  committed: boolean;
+  commit: string;
+  files: number;
+  repo: string;
+  branch: string;
+  pages_url: string | null;
+  refreshed: number;
+  skipped: SkippedPublication[];
+}
+export interface RefreshResult {
+  refreshed: number;
+  skipped: SkippedPublication[];
+}
+/** Best-effort GitHub Pages deploy status for Live-✓ polling. `state` 'unknown' = can't tell (degrade
+ *  to the time estimate). `built` means DEPLOYED at the origin — a CDN/browser-cache tail can remain. */
+export interface PagesStatus {
+  state: "building" | "built" | "errored" | "unknown";
+  commit?: string | null;
+  reason?: string;
 }
 export interface AskAnswer {
   question: string;
@@ -807,6 +840,36 @@ export interface ResearchExtraction {
   confidence: number | null;
   status: string;
 }
+// --- Scorecard-from-clipping: a parsed DRAFT (nothing is created until the researcher confirms) ---
+export interface ClippingPlayerCandidate { person_id: string; display_name: string; exact: boolean }
+export interface ParsedBatter {
+  position: number;
+  name: string;
+  runs: number | null;
+  balls: number | null;
+  dismissal_kind: string | null;
+  dismissal_text: string | null;
+  bowler_name: string | null;
+  fielder_name: string | null;
+  raw: string;
+  candidates: ClippingPlayerCandidate[];
+}
+export interface ParsedBowler {
+  position: number;
+  name: string;
+  overs_text: string | null;
+  maidens: number | null;
+  runs_conceded: number | null;
+  wickets: number | null;
+  raw: string;
+  candidates: ClippingPlayerCandidate[];
+}
+export interface ParsedClipping {
+  batters: ParsedBatter[];
+  bowlers: ParsedBowler[];
+  unparsed_lines: string[];
+  disclaimer: string;
+}
 // --- Internet Research Engine ("Search the Internet") ---
 export type ResearchJobStatus =
   | "pending" | "running" | "paused" | "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -1146,6 +1209,15 @@ export interface MatchTeam {
   wicketkeeper2_person_id: string | null;
   bonus_points: number | null;
 }
+export interface MatchOfficial {
+  id: string;
+  match_id: string;
+  person_id: string | null;
+  person: string | null;
+  role: string;
+  sort_order: number | null;
+  notes: string | null;
+}
 export interface Match {
   id: string;
   competition_id: string | null;
@@ -1211,6 +1283,7 @@ export interface Innings {
   wides: number | null;
   noballs: number | null;
   penalty: number | null;
+  unassigned_wickets: number | null;
   official_total: number | null;
   official_wickets: number | null;
   override_reason: string | null;
@@ -1266,6 +1339,7 @@ export interface BowlingEntry {
   wickets: number | null;
   wides: number | null;
   noballs: number | null;
+  hat_tricks: number | null;
   bowling_type_raw: string | null;
   notes: string | null;
   evidence: string | null;
@@ -1456,6 +1530,202 @@ export interface IdentityReviewRow {
   evidence: string | null;
   notes: string | null;
   created_at: string | null;
+}
+
+// --- Awards Centre & Trophy Cabinet (Phase 2) ---
+export interface AwardVersion {
+  id: string;
+  award_definition_id: string;
+  official_name: string;
+  short_name: string | null;
+  sponsor: string | null;
+  determination_method: string | null;
+  qualification_criteria: string | null;
+  applicable_grade_scope: string | null;
+  effective_from_season: string | null;
+  effective_from_date: string | null;
+  effective_to_season: string | null;
+  effective_to_date: string | null;
+  precision: string;
+  status: string;
+  sort_order: number | null;
+  saved_report_id: string | null;
+}
+export interface SavedReportLite {
+  id: string;
+  name: string;
+  report: string;
+  shared: boolean;
+}
+export interface AwardDefinition {
+  id: string;
+  organisation_id: string;
+  code: string;
+  award_kind: string;
+  statistical_classification: string | null;
+  status: string;
+  commenced_season: string | null;
+  commenced_date: string | null;
+  retired_season: string | null;
+  notes: string | null;
+  current_name: string | null;
+  photo_media_asset_id?: string | null;
+  versions: AwardVersion[];
+}
+export interface AwardRecipient {
+  id?: string;
+  person_id?: string | null;
+  team_id?: string | null;
+  organisation_id?: string | null;
+  recipient_type: string;
+  role: string;
+  sort_order?: number | null;
+  name?: string | null;
+}
+export interface AwardPresentation {
+  id: string;
+  organisation_id: string;
+  award_definition_id: string;
+  award_version_id: string | null;
+  version_name?: string | null;
+  season_label: string | null;
+  presentation_year: number | null;
+  presentation_date: string | null;
+  date_precision: string;
+  determination_method: string;
+  reason: string | null;
+  citation: string | null;
+  statistical_achievement: string | null;
+  presentation_status: string;
+  verification_status: string;
+  public_visible: boolean;
+  notes: string | null;
+  recipients: AwardRecipient[];
+  trophy?: TrophyBadge;
+}
+export interface TrophyGraphicAsset {
+  id?: string;
+  award_category?: string;
+  asset_kind: string;
+  shape?: string | null;
+  material?: string | null;
+  svg_key?: string | null;
+  label?: string;
+  is_artwork_outstanding?: boolean;
+  media_asset_id?: string | null;
+}
+export interface ResolvedDesign {
+  asset: TrophyGraphicAsset | null;
+  level: string;
+  authenticity: string | null;
+  svg_key?: string;
+}
+export interface CabinetTrophy {
+  id: string;
+  code: string;
+  organisation_id: string;
+  organisation_name?: string | null;
+  is_predecessor?: boolean;
+  design?: ResolvedDesign;
+  has_photo?: boolean;
+  award_kind: string;
+  statistical_classification: string | null;
+  status: string;
+  current_name: string | null;
+  historical_names: string[];
+  renamed: boolean;
+  version_count: number;
+  presentation_count: number;
+  latest: {
+    presentation_year: number | null;
+    season_label: string | null;
+    version_name: string | null;
+    presentation_status: string;
+    recipients: (string | null)[];
+  } | null;
+}
+export interface TrophyBadge {
+  has_image: boolean;
+  asset_id: string | null;
+  photo_definition_id?: string | null;
+  shape: string | null;
+  material: string | null;
+  outstanding: boolean;
+}
+export interface PersonCabinetEntry {
+  presentation_id: string;
+  award_definition_id: string;
+  award_name: string | null;
+  current_name: string | null;
+  award_kind: string;
+  organisation_id: string;
+  organisation_name: string | null;
+  presentation_year: number | null;
+  season_label: string | null;
+  presentation_status: string;
+  verification_status: string;
+  determination_method: string;
+  citation: string | null;
+  role: string;
+  joint_with: (string | null)[];
+  trophy?: TrophyBadge;
+}
+export interface PersonCabinet {
+  total: number;
+  by_kind: Record<string, number>;
+  presentations: PersonCabinetEntry[];
+}
+export interface DesignPeriod {
+  id: string;
+  organisation_id: string;
+  name: string;
+  start_year: number | null;
+  end_year: number | null;
+  sort_order: number;
+  source: string;
+}
+export interface PeriodDesign {
+  period: DesignPeriod;
+  asset: { id: string; asset_kind: string; label: string | null } | null;
+  has_image: boolean;
+}
+export interface PremiershipGroup {
+  competition_id: string | null;
+  grade_id: string | null;
+  competition_name: string | null;
+  grade_name: string | null;
+  count: number;
+  seasons: { premiership_id: string; season_label: string | null; winning_teams: string[]; shared: boolean }[];
+  style_asset: { id: string; asset_kind: string } | null;
+  has_image: boolean;
+}
+export interface ApplicableVersion {
+  version: AwardVersion | null;
+  certain: boolean;
+  candidates: AwardVersion[];
+}
+export interface LinkableRecognition {
+  id: string;
+  person_id: string | null;
+  person: string | null;
+  organisation_id: string | null;
+  recognition_type: string | null;
+  title: string | null;
+  awarded_on: string | null;
+  season_label: string | null;
+  source: string;
+  suggested_recipient_type: string;
+}
+export interface ServiceLeadershipRow {
+  id: string;
+  person_id: string;
+  person: string;
+  organisation_id: string | null;
+  role: string;
+  season_label: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
+  note: string | null;
 }
 
 export const api = {
@@ -1755,12 +2025,12 @@ export const api = {
   // Phase 13 player profile (stats composed from the one engine)
   profileFull: (w: string, id: string, organisation_id?: string) =>
     request<PlayerFullProfile>(`/api/v1/workspaces/${w}/people/${id}/full-profile${organisation_id ? `?organisation_id=${organisation_id}` : ""}`),
-  profileSeasons: (w: string, id: string) =>
-    request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/people/${id}/seasons`),
-  profileMatches: (w: string, id: string) =>
-    request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/people/${id}/matches`),
-  profileAnalysis: (w: string, id: string) =>
-    request<PlayerAnalysis>(`/api/v1/workspaces/${w}/people/${id}/analysis`),
+  profileSeasons: (w: string, id: string, organisation_id?: string) =>
+    request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/people/${id}/seasons${organisation_id ? `?organisation_id=${organisation_id}` : ""}`),
+  profileMatches: (w: string, id: string, organisation_id?: string) =>
+    request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/people/${id}/matches${organisation_id ? `?organisation_id=${organisation_id}` : ""}`),
+  profileAnalysis: (w: string, id: string, organisation_id?: string) =>
+    request<PlayerAnalysis>(`/api/v1/workspaces/${w}/people/${id}/analysis${organisation_id ? `?organisation_id=${organisation_id}` : ""}`),
   profilePdfUrl: async (w: string, id: string, organisation_id?: string): Promise<string> => {
     const headers: Record<string, string> = {};
     const t = getToken();
@@ -1768,6 +2038,15 @@ export const api = {
     const q = organisation_id ? `?organisation_id=${organisation_id}` : "";
     const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/people/${id}/profile.pdf${q}`, { headers });
     if (!resp.ok) throw new ApiError(`Profile PDF failed (${resp.status})`, resp.status);
+    return URL.createObjectURL(await resp.blob());
+  },
+  // Read-only, printable scorecard page for a match (text/html) → a blob URL to open/print.
+  scorecardHtmlUrl: async (w: string, matchId: string): Promise<string> => {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/matches/${matchId}/scorecard.html`, { headers });
+    if (!resp.ok) throw new ApiError(`Scorecard failed (${resp.status})`, resp.status);
     return URL.createObjectURL(await resp.blob());
   },
   upsertProfile: (w: string, id: string, body: Record<string, unknown>) =>
@@ -1790,6 +2069,9 @@ export const api = {
   },
   deletePersonPhoto: (w: string, photoId: string) =>
     request<void>(`/api/v1/workspaces/${w}/people/photos/${photoId}`, { method: "DELETE" }),
+  setPhotoPublic: (w: string, photoId: string, publicVisible: boolean) =>
+    request<{ id: string; public_visible: boolean }>(`/api/v1/workspaces/${w}/people/photos/${photoId}`,
+      { method: "PATCH", body: { public_visible: publicVisible } }),
   addPersonNumber: (w: string, id: string, body: Record<string, unknown>) =>
     request<Record<string, unknown>>(`/api/v1/workspaces/${w}/people/${id}/numbers`, { method: "POST", body }),
   addPersonLeadership: (w: string, id: string, body: Record<string, unknown>) =>
@@ -1808,6 +2090,8 @@ export const api = {
     request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/affiliations${qs(opts)}`),
   createAffiliation: (w: string, body: Record<string, unknown>) =>
     request<Record<string, unknown>>(`/api/v1/workspaces/${w}/affiliations`, { method: "POST", body }),
+  deleteAffiliation: (w: string, id: string) =>
+    request<void>(`/api/v1/workspaces/${w}/affiliations/${id}`, { method: "DELETE" }),
 
   // identity resolution
   identityCandidates: (w: string, person_id: string) =>
@@ -1944,6 +2228,8 @@ export const api = {
   researchCorrect: (w: string, extractionId: string, corrected_text: string) =>
     request<ResearchExtraction>(`/api/v1/workspaces/${w}/research/extractions/${extractionId}/correct`,
       { method: "POST", body: { corrected_text } }),
+  researchParseClipping: (w: string, text: string) =>
+    request<ParsedClipping>(`/api/v1/workspaces/${w}/research/parse-clipping`, { method: "POST", body: { text } }),
   researchTimeline: (w: string) => request<ResearchTimeline>(`/api/v1/workspaces/${w}/research/timeline`),
   researchSeasonCompleteness: (w: string, competition_id?: string) =>
     request<SeasonCompleteness>(`/api/v1/workspaces/${w}/research/season-completeness${competition_id ? `?competition_id=${competition_id}` : ""}`),
@@ -2010,6 +2296,8 @@ export const api = {
     request<ResearchJob>(`/api/v1/workspaces/${w}/research/jobs/${jobId}/resume`, { method: "POST" }),
   researchCancelJob: (w: string, jobId: string) =>
     request<ResearchJob>(`/api/v1/workspaces/${w}/research/jobs/${jobId}/cancel`, { method: "POST" }),
+  researchDeleteJob: (w: string, jobId: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/v1/workspaces/${w}/research/jobs/${jobId}`, { method: "DELETE" }),
   researchJobFindings: (w: string, jobId: string, statusFilter?: string) =>
     request<ResearchFinding[]>(`/api/v1/workspaces/${w}/research/jobs/${jobId}/findings${statusFilter ? `?status_filter=${statusFilter}` : ""}`),
   researchFindings: (w: string, statusFilter?: string) =>
@@ -2130,9 +2418,31 @@ export const api = {
   publicationRefresh: (w: string, id: string) =>
     request<{ id: string; status: string }>(`/api/v1/workspaces/${w}/publications/${id}/refresh`, { method: "POST" }),
   publicationRefreshAll: (w: string) =>
-    request<{ refreshed: number }>(`/api/v1/workspaces/${w}/publications/refresh`, { method: "POST" }),
+    request<RefreshResult>(`/api/v1/workspaces/${w}/publications/refresh`, { method: "POST" }),
   publicationExport: (w: string, id: string) =>
     request<{ files: Record<string, string> }>(`/api/v1/workspaces/${w}/publications/${id}/export`),
+  publicationDelete: (w: string, id: string) =>
+    request<void>(`/api/v1/workspaces/${w}/publications/${id}`, { method: "DELETE" }),
+  publicationSettingsGet: (w: string) =>
+    request<{ public_base_url: string | null }>(`/api/v1/workspaces/${w}/publications/settings`),
+  publicationSettingsSet: (w: string, publicBaseUrl: string | null) =>
+    request<{ public_base_url: string | null }>(`/api/v1/workspaces/${w}/publications/settings`, { method: "PUT", body: { public_base_url: publicBaseUrl } }),
+  publicationSiteZipUrl: async (w: string): Promise<string> => {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/publications/site.zip`, { headers });
+    if (!resp.ok) throw new ApiError(`Site export failed (${resp.status})`, resp.status);
+    return URL.createObjectURL(await resp.blob());
+  },
+  publicationGithubGet: (w: string) =>
+    request<GithubConnection>(`/api/v1/workspaces/${w}/publications/github`),
+  publicationGithubSet: (w: string, body: { repo?: string | null; branch?: string | null; token?: string }) =>
+    request<GithubConnection>(`/api/v1/workspaces/${w}/publications/github`, { method: "PUT", body }),
+  publicationGithubPublish: (w: string) =>
+    request<GithubPublishResult>(`/api/v1/workspaces/${w}/publications/github/publish`, { method: "POST" }),
+  publicationGithubPagesStatus: (w: string) =>
+    request<PagesStatus>(`/api/v1/workspaces/${w}/publications/github/pages-status`),
   publicPreviewUrl: (path: string) => `${getApiBase()}${path}`,
   statsCaptaincyCompare: (w: string, personIds: string[]) =>
     request<{ captains: CaptaincyCompareRow[] }>(`/api/v1/workspaces/${w}/stats/captaincy/compare?person_ids=${personIds.join(",")}`),
@@ -2162,6 +2472,8 @@ export const api = {
               match_date: string | null }[]>(
       `/api/v1/workspaces/${w}/records/partnerships/by-wicket${qs({ organisation_id: organisationId })}`),
   recordsHonours: (w: string) => request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/records/honours`),
+  recordsHonoraryMembers: (w: string) => request<Record<string, unknown>[]>(`/api/v1/workspaces/${w}/records/honorary-members`),
+  statsUsedSeasons: (w: string) => request<string[]>(`/api/v1/workspaces/${w}/stats/seasons`),
   recordsBadges: (w: string, personId: string) =>
     request<{ calculated: { label: string; source: string; state: string }[];
               awarded: { label: string; source: string }[] }>(`/api/v1/workspaces/${w}/records/badges/${personId}`),
@@ -2173,6 +2485,207 @@ export const api = {
     if (!resp.ok) throw new ApiError(`Record book export failed (${resp.status})`, resp.status);
     return URL.createObjectURL(await resp.blob());
   },
+
+  // --- Awards Centre & Trophy Cabinet (Phase 2) ---
+  awardsCabinet: (w: string, organisationId: string, opts: { includeRetired?: boolean; includePredecessors?: boolean } = {}) =>
+    request<CabinetTrophy[]>(`/api/v1/workspaces/${w}/awards/cabinet${qs({ organisation_id: organisationId, include_retired: opts.includeRetired ?? true, include_predecessors: opts.includePredecessors ?? false })}`),
+  awardsDefinitions: (w: string, organisationId?: string, includeRetired = true) =>
+    request<AwardDefinition[]>(`/api/v1/workspaces/${w}/awards/definitions${qs({ organisation_id: organisationId, include_retired: includeRetired })}`),
+  awardsDefinition: (w: string, definitionId: string) =>
+    request<AwardDefinition & { presentations: AwardPresentation[]; physical_trophies: Record<string, unknown>[];
+            heritage: { brief_story: string | null; extended_story: string | null; commemorated_person: string | null;
+            relationship_type: string | null; verification_status: string } | null }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}`),
+  awardsApplicableVersion: (w: string, definitionId: string, opts: { year?: number; season?: string } = {}) =>
+    request<ApplicableVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/applicable-version${qs(opts)}`),
+  awardsPresentations: (w: string, opts: { definition_id?: string; person_id?: string }) =>
+    request<AwardPresentation[]>(`/api/v1/workspaces/${w}/awards/presentations${qs(opts)}`),
+  awardsPublicExport: (w: string, organisationId: string) =>
+    request<{ auto_published: boolean; trophy_count: number; premiership_count: number; note: string;
+              trophies: { current_name: string | null; honour_board: { presentation_year: number | null; recipients: string[] }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/public-export${qs({ organisation_id: organisationId })}`),
+  awardsPremiershipCabinet: (w: string, organisationId: string) =>
+    request<{ premiership_count: number; premierships: { id: string; season_label: string | null;
+              grade_name: string | null; competition_name: string | null; outcome: string; shared: boolean;
+              winning_teams: string[]; recognition_items: { id: string; item_type: string; label: string | null;
+              is_primary: boolean; shape?: string | null; material?: string | null }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/premiership-cabinet${qs({ organisation_id: organisationId })}`),
+  awardsPremiershipGroups: (w: string, organisationId: string) =>
+    request<{ premiership_count: number; groups: PremiershipGroup[] }>(
+      `/api/v1/workspaces/${w}/awards/premiership-groups${qs({ organisation_id: organisationId })}`),
+  awardsUploadPremiershipStyle: async (w: string, organisationId: string,
+    scope: { competition_id?: string | null; grade_id?: string | null }, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(
+      `${getApiBase()}/api/v1/workspaces/${w}/awards/premiership-style${qs({ organisation_id: organisationId, competition_id: scope.competition_id ?? undefined, grade_id: scope.grade_id ?? undefined })}`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; trophy_graphic_asset_id: string }>;
+  },
+  awardsClearPremiershipStyle: (w: string, organisationId: string,
+    scope: { competition_id?: string | null; grade_id?: string | null }) =>
+    request<{ ok: boolean }>(
+      `/api/v1/workspaces/${w}/awards/premiership-style${qs({ organisation_id: organisationId, competition_id: scope.competition_id ?? undefined, grade_id: scope.grade_id ?? undefined })}`,
+      { method: "DELETE" }),
+  awardsOrgDefaultTrophy: (w: string, organisationId: string) =>
+    request<{ has_image: boolean; asset_id: string | null }>(
+      `/api/v1/workspaces/${w}/awards/organisations/${organisationId}/default-trophy`),
+  awardsUploadOrgDefaultTrophy: async (w: string, organisationId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(
+      `${getApiBase()}/api/v1/workspaces/${w}/awards/organisations/${organisationId}/default-trophy`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; has_image: boolean; asset_id: string }>;
+  },
+  awardsClearOrgDefaultTrophy: (w: string, organisationId: string) =>
+    request<{ ok: boolean; has_image: boolean }>(
+      `/api/v1/workspaces/${w}/awards/organisations/${organisationId}/default-trophy`, { method: "DELETE" }),
+  awardsPersonCabinet: (w: string, personId: string) =>
+    request<PersonCabinet>(`/api/v1/workspaces/${w}/awards/person/${personId}/cabinet`),
+  awardsNamedFor: (w: string, personId: string) =>
+    request<{ award_definition_id: string; current_name: string | null; relationship_type: string | null; brief_story: string | null }[]>(
+      `/api/v1/workspaces/${w}/awards/person/${personId}/awards-named-for`),
+  awardsView: (w: string, organisationId: string, mode: string, includePredecessors = false) =>
+    request<{ mode: string; rows?: { person_id: string; name: string; awards: number }[];
+              seasons?: { season: string; winners: { award_name: string | null; recipients: string[] }[] }[];
+              events?: { presentation_year: number | null; season_label: string | null; award_name: string | null; recipients: string[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/view${qs({ organisation_id: organisationId, mode, include_predecessors: includePredecessors })}`),
+  awardsGetStory: (w: string, definitionId: string) =>
+    request<Record<string, unknown> | null>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`),
+  awardsPutStory: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/story`, { method: "PUT", body }),
+  awardsDesignPeriods: (w: string, organisationId: string) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods${qs({ organisation_id: organisationId })}`),
+  awardsPeriodDesigns: (w: string, definitionId: string, organisationId: string) =>
+    request<PeriodDesign[]>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/period-designs${qs({ organisation_id: organisationId })}`),
+  awardsCreatePeriod: (w: string, body: { organisation_id: string; name: string; start_year?: number | null; end_year?: number | null }) =>
+    request<DesignPeriod>(`/api/v1/workspaces/${w}/awards/design-periods`, { method: "POST", body }),
+  awardsSeedPeriods: (w: string, organisationId: string) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods/seed`, { method: "POST", body: { organisation_id: organisationId } }),
+  awardsUploadPeriodImage: async (w: string, definitionId: string, periodId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(
+      `${getApiBase()}/api/v1/workspaces/${w}/awards/definitions/${definitionId}/period-image${qs({ design_period_id: periodId })}`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; trophy_graphic_asset_id: string }>;
+  },
+  awardsClearPeriodImage: (w: string, definitionId: string, periodId: string) =>
+    request<{ ok: boolean }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/period-image${qs({ design_period_id: periodId })}`,
+      { method: "DELETE" }),
+  awardsDesignAssetImageUrl: async (w: string, assetId: string): Promise<string | null> => {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/awards/design-assets/${assetId}/image`, { headers });
+    if (!resp.ok) return null;
+    return URL.createObjectURL(await resp.blob());
+  },
+  listSavedReports: (w: string) =>
+    request<SavedReportLite[]>(`/api/v1/workspaces/${w}/stats/saved-reports`),
+  awardsCreateDefinition: (w: string, body: Record<string, unknown>) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions`, { method: "POST", body }),
+  awardsUpdateDefinition: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}`, { method: "PATCH", body }),
+  awardsAddVersion: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardVersion>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/versions`, { method: "POST", body }),
+  awardsCorrectVersion: (w: string, versionId: string, body: Record<string, unknown>) =>
+    request<AwardVersion>(`/api/v1/workspaces/${w}/awards/versions/${versionId}`, { method: "PATCH", body }),
+  awardsRetireDefinition: (w: string, definitionId: string, body: Record<string, unknown> = {}) =>
+    request<AwardDefinition>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/retire`, { method: "POST", body }),
+  awardsTrophyPhotoUrl: async (w: string, definitionId: string): Promise<string | null> => {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`, { headers });
+    if (!resp.ok) return null;
+    return URL.createObjectURL(await resp.blob());
+  },
+  awardsUploadTrophyPhoto: async (w: string, definitionId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+    const resp = await fetch(`${getApiBase()}/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`,
+      { method: "POST", headers, body: form });
+    if (!resp.ok) throw new ApiError(`Upload failed (${resp.status})`, resp.status);
+    return resp.json() as Promise<{ ok: boolean; has_photo: boolean; media_asset_id: string }>;
+  },
+  awardsClearTrophyPhoto: (w: string, definitionId: string) =>
+    request<{ ok: boolean; has_photo: boolean }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/photo`, { method: "DELETE" }),
+  awardsSeasons: (w: string, definitionId: string) =>
+    request<{ seasons: string[] }>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/seasons`),
+  awardsCalculateCandidates: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<{ report: string | null; report_title?: string; metric: string | null; official: boolean;
+              season_scoped?: boolean; season_label?: string | null;
+              candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[];
+              message?: string; note?: string }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-candidates`, { method: "POST", body }),
+  awardsConfirmCandidate: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/definitions/${definitionId}/confirm-candidate`, { method: "POST", body }),
+  awardsCalculateAllSeasons: (w: string, definitionId: string, body: Record<string, unknown>) =>
+    request<{ report: string | null; official: boolean; metric?: string | null; season_scoped?: boolean;
+              message?: string; note?: string;
+              seasons: { season_label: string; already_recorded: boolean; recorded_winners: string[];
+                top: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean } | null;
+                candidates: { rank: number; person_id: string | null; name: string | null; value: unknown; qualified: boolean }[] }[] }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/calculate-all-seasons`, { method: "POST", body }),
+  awardsConfirmCandidatesBatch: (w: string, definitionId: string,
+    body: { selections: { season_label: string; person_id: string; presentation_year?: number; award_version_id?: string; citation?: string }[]; saved_report_id?: string; skip_recorded?: boolean }) =>
+    request<{ created: { season_label: string; presentation_id: string }[]; created_count: number;
+              skipped: { season_label: string; reason: string }[]; skipped_count: number }>(
+      `/api/v1/workspaces/${w}/awards/definitions/${definitionId}/confirm-candidates-batch`, { method: "POST", body }),
+  awardsSeedDesignLibrary: (w: string, force = false) =>
+    request<{ created: number }>(`/api/v1/workspaces/${w}/awards/design-library/seed`, { method: "POST", body: { force } }),
+  awardsDesignCoverage: (w: string, organisationId: string) =>
+    request<{ categories: { category: string; available: number; real_artwork: number; placeholders: number; meets_minimum: boolean }[]; all_categories_meet_minimum: boolean; professional_artwork_outstanding: boolean; note: string }>(
+      `/api/v1/workspaces/${w}/awards/design-coverage${qs({ organisation_id: organisationId })}`),
+  awardsDesignAssets: (w: string, opts: { category?: string; organisation_id?: string } = {}) =>
+    request<TrophyGraphicAsset[]>(`/api/v1/workspaces/${w}/awards/design-assets${qs(opts)}`),
+  awardsAssignDesign: (w: string, body: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/api/v1/workspaces/${w}/awards/design-assignments`, { method: "POST", body }),
+  awardsHistoricalPreview: (w: string, rows: Record<string, unknown>[]) =>
+    request<{ index: number; status: string; message: string; input: Record<string, unknown> }[]>(
+      `/api/v1/workspaces/${w}/awards/historical/preview`, { method: "POST", body: { rows } }),
+  awardsHistoricalCommit: (w: string, organisationId: string, rows: Record<string, unknown>[]) =>
+    request<{ created: string[]; created_count: number; skipped: { index: number; status: string; message: string }[] }>(
+      `/api/v1/workspaces/${w}/awards/historical/commit`, { method: "POST", body: { organisation_id: organisationId, rows } }),
+  awardsBulkVerify: (w: string, presentationIds: string[], verificationStatus: string) =>
+    request<{ updated: string[]; count: number }>(
+      `/api/v1/workspaces/${w}/awards/presentations/bulk-verify`,
+      { method: "POST", body: { presentation_ids: presentationIds, verification_status: verificationStatus } }),
+  awardsLinkableRecognition: (w: string, organisationId?: string) =>
+    request<LinkableRecognition[]>(`/api/v1/workspaces/${w}/awards/recognition/linkable${qs({ organisation_id: organisationId })}`),
+  awardsServiceLeadership: (w: string, opts: { organisation_id?: string; person_id?: string } = {}) =>
+    request<ServiceLeadershipRow[]>(`/api/v1/workspaces/${w}/awards/service-leadership${qs(opts)}`),
+  awardsLinkRecognition: (w: string, recognitionId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/recognition/${recognitionId}/link`, { method: "POST", body }),
+  awardsLinkHonour: (w: string, honourId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/honours/${honourId}/link`, { method: "POST", body }),
+  awardsSeedDesignPeriods: (w: string, body: { organisation_id: string; force?: boolean }) =>
+    request<DesignPeriod[]>(`/api/v1/workspaces/${w}/awards/design-periods/seed`, { method: "POST", body }),
+  awardsCreatePresentation: (w: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/presentations`, { method: "POST", body }),
+  awardsUpdatePresentation: (w: string, presentationId: string, body: Record<string, unknown>) =>
+    request<AwardPresentation>(`/api/v1/workspaces/${w}/awards/presentations/${presentationId}`, { method: "PATCH", body }),
+  awardsWithdrawPresentation: (w: string, presentationId: string, reason?: string) =>
+    request<void>(`/api/v1/workspaces/${w}/awards/presentations/${presentationId}${qs({ reason })}`, { method: "DELETE" }),
 
   // --- Phase 6: matches ---
   listMatches: (
@@ -2207,6 +2720,12 @@ export const api = {
     request<MatchTeam>(`/api/v1/workspaces/${w}/matches/${id}/teams`, { method: "POST", body }),
   setMatchToss: (w: string, id: string, body: Record<string, unknown>) =>
     request<Match>(`/api/v1/workspaces/${w}/matches/${id}/toss`, { method: "POST", body }),
+  matchOfficials: (w: string, id: string) =>
+    request<MatchOfficial[]>(`/api/v1/workspaces/${w}/matches/${id}/officials`),
+  addMatchOfficial: (w: string, id: string, body: { person_id: string; role: string; sort_order?: number; notes?: string }) =>
+    request<{ official_id: string }>(`/api/v1/workspaces/${w}/matches/${id}/officials`, { method: "POST", body }),
+  removeMatchOfficial: (w: string, id: string, officialId: string) =>
+    request<{ removed: string }>(`/api/v1/workspaces/${w}/matches/${id}/officials/${officialId}`, { method: "DELETE" }),
   getMatchConditions: (w: string, id: string) =>
     request<ResolvedConditions>(`/api/v1/workspaces/${w}/matches/${id}/conditions`),
 

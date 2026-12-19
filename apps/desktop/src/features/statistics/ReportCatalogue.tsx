@@ -4,15 +4,17 @@
  * filtering and PDF / CSV export. Favourites and recently-used persist per viewer (localStorage).
  */
 import { Download, FileText, Search, Star, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { AppShell } from "../../components/layout/AppShell";
+import { TableSkeleton } from "../../components/states/States";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
-import { api, ApiError, type CatalogueReport, type ReportCatalogue as Catalogue, type StatColumn, type StatReport } from "../../lib/api";
-import { openBlobUrl } from "../../lib/utils";
+import { api, ApiError, type CatalogueReport, type Competition, type Grade, type Organisation, type ReportCatalogue as Catalogue, type StatColumn, type StatReport, type Team, type Venue } from "../../lib/api";
+import { matchScorecardPath, openBlobUrl, rowMatchId } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-context";
 
 const FAV_KEY = "onestats.reportFavourites";
@@ -50,6 +52,7 @@ function fmt(value: unknown, col: StatColumn): string {
 
 export function ReportCatalogue() {
   const { current } = useWorkspace();
+  const navigate = useNavigate();
   const [cat, setCat] = useState<Catalogue | null>(null);
   const [query, setQuery] = useState("");
   const [activeCat, setActiveCat] = useState<string | null>(null);
@@ -60,14 +63,52 @@ export function ReportCatalogue() {
   const [format, setFormat] = useState("");
   const [formats, setFormats] = useState<string[]>([]);
   const [data, setData] = useState<StatReport | null>(null);
+  const [sortKey, setSortKey] = useState<string | null>(null);
+  const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [error, setError] = useState<string | null>(null);
+  // Scope filters an opened report honours (the engine applies them identically to the Statistics screen).
+  const [competitions, setCompetitions] = useState<Competition[]>([]);
+  const [organisations, setOrganisations] = useState<Organisation[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [venues, setVenues] = useState<Venue[]>([]);
+  const [grades, setGrades] = useState<Grade[]>([]);
+  const [seasonLabels, setSeasonLabels] = useState<string[]>([]);
+  const [primaryClub, setPrimaryClub] = useState<{ organisation_id?: string; name?: string }>({});
+  const [competitionId, setCompetitionId] = useState("");
+  const [organisationId, setOrganisationId] = useState("");
+  const [teamId, setTeamId] = useState("");
+  const [venueId, setVenueId] = useState("");
+  const [gradeId, setGradeId] = useState("");
+  const [seasonLabel, setSeasonLabel] = useState("");
 
   useEffect(() => {
     if (!current) return;
     api.statsCatalogue(current.id).then(setCat).catch((e) =>
       setError(e instanceof ApiError ? e.message : "Could not load the report catalogue."));
     api.statsUsedFormats(current.id).then(setFormats).catch(() => setFormats([]));
-  }, [current]);
+    api.statsUsedSeasons(current.id).then(setSeasonLabels).catch(() => setSeasonLabels([]));
+    api.listCompetitions(current.id).then(setCompetitions).catch(() => setCompetitions([]));
+    api.listOrganisations(current.id).then(setOrganisations).catch(() => setOrganisations([]));
+    api.listTeams(current.id).then(setTeams).catch(() => setTeams([]));
+    api.listVenues(current.id).then(setVenues).catch(() => setVenues([]));
+    api.statsPrimaryClub(current.id).then(setPrimaryClub).catch(() => setPrimaryClub({}));
+    // Depend on the workspace id (a stable string), not the `current` object whose identity changes each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id]);
+
+  // Grades belong to a competition — load them when one is picked, and clear the pick. (Season is a
+  // workspace-wide year filter, not competition-dependent.)
+  useEffect(() => {
+    if (current && competitionId) {
+      api.getCompetition(current.id, competitionId)
+        .then((c) => setGrades(c.grades ?? []))
+        .catch(() => setGrades([]));
+    } else {
+      setGrades([]);
+    }
+    setGradeId("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, competitionId]);
 
   const allReports = useMemo(() => (cat?.categories ?? []).flatMap((c) => c.reports), [cat]);
   const byId = useMemo(() => new Map(allReports.map((r) => [r.id, r])), [allReports]);
@@ -80,34 +121,75 @@ export function ReportCatalogue() {
     });
   }, []);
 
-  const loadReport = useCallback(async (r: CatalogueReport, sp: string, fmt: string) => {
+  // Which scope filters this report honours (declared by the catalogue; the engine applies them).
+  const buildQuery = useCallback((r: CatalogueReport): Record<string, string | undefined> => {
+    const s = (t: string) => r.filters.includes(t);
+    return {
+      organisation_id: s("organisation") && organisationId ? organisationId : undefined,
+      team_id: s("team") && teamId ? teamId : undefined,
+      competition_id: s("competition") && competitionId ? competitionId : undefined,
+      grade_id: s("grade") && gradeId ? gradeId : undefined,
+      season_label: s("season") && seasonLabel ? seasonLabel : undefined,
+      venue_id: s("venue") && venueId ? venueId : undefined,
+      split: s("split") && split ? split : undefined,
+      format: s("format") && format ? format : undefined,
+    };
+  }, [organisationId, teamId, competitionId, gradeId, seasonLabel, venueId, split, format]);
+
+  const loadReport = useCallback(async (r: CatalogueReport) => {
     if (!current) return;
     setError(null);
     try {
-      const d = await api.statsReport(current.id, r.id, { split: sp || undefined, format: fmt || undefined });
-      setData(d);
+      setData(await api.statsReport(current.id, r.id, buildQuery(r)));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not open the report.");
       setData(null);
     }
-  }, [current]);
+  }, [current, buildQuery]);
 
   const openReport = useCallback((r: CatalogueReport) => {
     if (r.id === "capt_compare") { window.location.hash = "#/statistics/captaincy-compare"; return; }
-    setOpen(r);
-    setSplit("");
-    setFormat("");
+    // Reset scope, defaulting the club to the workspace's primary club where the report supports it.
+    setSplit(""); setFormat(""); setCompetitionId(""); setTeamId(""); setVenueId(""); setGradeId(""); setSeasonLabel("");
+    setOrganisationId(r.filters.includes("organisation") ? (primaryClub.organisation_id ?? "") : "");
     setData(null);
-    void loadReport(r, "", "");
+    setSortKey(null); setSortDir(-1);
+    setOpen(r);
     setRecent((prev) => {
       const next = [r.id, ...prev.filter((x) => x !== r.id)];
       saveIds(RECENT_KEY, next);
       return next;
     });
-  }, [loadReport]);
+  }, [primaryClub]);
 
-  // The opened report renders below the catalogue list; bring it into view so it isn't missed off-screen.
+  const closeReport = useCallback(() => { setOpen(null); setData(null); }, []);
+
+  const toggleSort = (key: string) => {
+    if (sortKey === key) setSortDir((d) => (d === 1 ? -1 : 1));
+    else { setSortKey(key); setSortDir(-1); }
+  };
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    if (!sortKey) return data.rows;
+    const r = [...data.rows];
+    r.sort((a, b) => {
+      const av = a[sortKey] as number | string | null;
+      const bv = b[sortKey] as number | string | null;
+      if (av === null || av === undefined) return 1;
+      if (bv === null || bv === undefined) return -1;
+      if (typeof av === "number" && typeof bv === "number") return (av - bv) * sortDir;
+      return String(av).localeCompare(String(bv)) * sortDir;
+    });
+    return r;
+  }, [data, sortKey, sortDir]);
+
+  // Reload whenever the opened report or any of its scope filters change.
   const reportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) void loadReport(open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open?.id, organisationId, teamId, competitionId, gradeId, seasonLabel, venueId, split, format]);
   useEffect(() => {
     if (open) reportRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }, [open?.id]);
@@ -115,7 +197,7 @@ export function ReportCatalogue() {
   const exportUrl = useCallback(async (kind: "pdf" | "csv") => {
     if (!current || !open) return;
     try {
-      const q = { split: split || undefined, format: format || undefined };
+      const q = buildQuery(open);
       const url = kind === "pdf"
         ? await api.statsReportPdfUrl(current.id, open.id, q)
         : await api.statsReportCsvUrl(current.id, open.id, q);
@@ -123,7 +205,7 @@ export function ReportCatalogue() {
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Export failed.");
     }
-  }, [current, open, split, format]);
+  }, [current, open, buildQuery]);
 
   const printIndex = useCallback(async () => {
     if (!current) return;
@@ -172,6 +254,7 @@ export function ReportCatalogue() {
       <div className="flex flex-col gap-4">
         {error && <p className="rounded-[var(--radius-app)] border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
+        {!open && (<>
         <Card><CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[12rem]">
@@ -224,28 +307,123 @@ export function ReportCatalogue() {
           </CardContent></Card>
         ))}
         {visibleCategories.length === 0 && cat && <p className="text-sm text-muted-foreground">No reports match “{query}”.</p>}
+        </>)}
 
         {open && (
           <div ref={reportRef}><Card><CardContent className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" onClick={closeReport}>← All reports</Button>
               <h3 className="text-sm font-semibold">{open.name}</h3>
               <Badge variant="muted">{open.category}</Badge>
+              {data && data.rows.length > 0 && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {data.rows.length} {data.rows.length === 1 ? "row" : "rows"}
+                </span>
+              )}
               <div className="ml-auto flex items-center gap-2">
-                <Select value={split} onChange={(e) => { setSplit(e.target.value); void loadReport(open, e.target.value, format); }}>
-                  {SPLITS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-                </Select>
-                {formats.length > 0 && (
-                  <Select value={format} aria-label="Match format"
-                    onChange={(e) => { setFormat(e.target.value); void loadReport(open, split, e.target.value); }}>
+                {open.pdf && <Button size="sm" variant="outline" onClick={() => void exportUrl("pdf")}><Download className="h-4 w-4" aria-hidden /> PDF</Button>}
+                {open.csv && <Button size="sm" variant="outline" onClick={() => void exportUrl("csv")}><Download className="h-4 w-4" aria-hidden /> CSV</Button>}
+                <Button size="sm" variant="ghost" onClick={closeReport} aria-label="Close"><X className="h-4 w-4" aria-hidden /></Button>
+              </div>
+            </div>
+
+            {/* Scope filters this report supports — the engine applies them to the figures and the PDF/CSV. */}
+            <div className="flex flex-wrap items-end gap-2 text-xs">
+              {open.filters.includes("organisation") && organisations.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Club</span>
+                  <Select value={organisationId} onChange={(e) => setOrganisationId(e.target.value)} className="w-44">
+                    <option value="">All clubs</option>
+                    {organisations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("team") && teams.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Team</span>
+                  <Select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="w-44">
+                    <option value="">All teams</option>
+                    {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("competition") && competitions.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Competition</span>
+                  <Select value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className="w-44">
+                    <option value="">All competitions</option>
+                    {competitions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("grade") && grades.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Grade</span>
+                  <Select value={gradeId} onChange={(e) => setGradeId(e.target.value)} className="w-36">
+                    <option value="">All grades</option>
+                    {grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("season") && seasonLabels.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Season (year)</span>
+                  <Select value={seasonLabel} onChange={(e) => setSeasonLabel(e.target.value)} className="w-32">
+                    <option value="">All years</option>
+                    {seasonLabels.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("venue") && venues.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Ground</span>
+                  <Select value={venueId} onChange={(e) => setVenueId(e.target.value)} className="w-44">
+                    <option value="">All grounds</option>
+                    {venues.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("split") && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Matches</span>
+                  <Select value={split} onChange={(e) => setSplit(e.target.value)} className="w-40">
+                    {SPLITS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </Select>
+                </label>
+              )}
+              {open.filters.includes("format") && formats.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Format</span>
+                  <Select value={format} onChange={(e) => setFormat(e.target.value)} className="w-40">
                     <option value="">All formats</option>
                     {formats.map((fmt) => <option key={fmt} value={fmt}>{fmt}</option>)}
                   </Select>
-                )}
-                {open.pdf && <Button size="sm" variant="outline" onClick={() => void exportUrl("pdf")}><Download className="h-4 w-4" aria-hidden /> PDF</Button>}
-                {open.csv && <Button size="sm" variant="outline" onClick={() => void exportUrl("csv")}><Download className="h-4 w-4" aria-hidden /> CSV</Button>}
-                <Button size="sm" variant="ghost" onClick={() => { setOpen(null); setData(null); }} aria-label="Close"><X className="h-4 w-4" aria-hidden /></Button>
-              </div>
+                </label>
+              )}
             </div>
+            {(() => {
+              const chips = [
+                organisationId && open.filters.includes("organisation") && { label: `Club: ${organisations.find((o) => o.id === organisationId)?.name ?? "—"}`, clear: () => setOrganisationId("") },
+                teamId && open.filters.includes("team") && { label: `Team: ${teams.find((t) => t.id === teamId)?.name ?? "—"}`, clear: () => setTeamId("") },
+                competitionId && open.filters.includes("competition") && { label: `Comp: ${competitions.find((c) => c.id === competitionId)?.name ?? "—"}`, clear: () => setCompetitionId("") },
+                gradeId && open.filters.includes("grade") && { label: `Grade: ${grades.find((g) => g.id === gradeId)?.name ?? "—"}`, clear: () => setGradeId("") },
+                seasonLabel && open.filters.includes("season") && { label: `Season: ${seasonLabel}`, clear: () => setSeasonLabel("") },
+                venueId && open.filters.includes("venue") && { label: `Ground: ${venues.find((v) => v.id === venueId)?.name ?? "—"}`, clear: () => setVenueId("") },
+                split && open.filters.includes("split") && { label: SPLITS.find((s) => s.value === split)?.label ?? split, clear: () => setSplit("") },
+                format && open.filters.includes("format") && { label: `Format: ${format}`, clear: () => setFormat("") },
+              ].filter(Boolean) as { label: string; clear: () => void }[];
+              return chips.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground">Scope:</span>
+                  {chips.map((c, i) => (
+                    <span key={i} className="inline-flex items-center gap-1 rounded-full border border-brand bg-brand/10 px-2 py-0.5 text-xs text-brand">
+                      {c.label}
+                      <button type="button" aria-label={`Clear ${c.label}`} className="hover:text-danger" onClick={c.clear}>×</button>
+                    </span>
+                  ))}
+                </div>
+              ) : <p className="text-xs text-muted-foreground">Showing all matches. Use the filters above to scope this report to a club, team or season.</p>;
+            })()}
             <p className="text-xs text-muted-foreground">{open.description}</p>
             {(open.qualification || open.limitations) && (
               <p className="text-xs text-muted-foreground">
@@ -253,25 +431,43 @@ export function ReportCatalogue() {
                 {open.limitations && <span className="block">Note: {open.limitations}</span>}
               </p>
             )}
-            {!data ? <p className="text-xs text-muted-foreground">Loading…</p> :
+            {!data ? <TableSkeleton rows={8} cols={6} /> :
               data.rows.length === 0 ? <p className="text-xs text-muted-foreground">No data for this report yet.</p> :
               <div className="max-h-[32rem] overflow-auto rounded-[var(--radius-app)] border border-border">
                 <table className="w-full border-collapse text-sm">
                   <thead className="sticky top-0 bg-brand text-white">
                     <tr>{data.columns.map((col) => (
-                      <th key={col.key} className={`whitespace-nowrap px-2 py-1.5 font-semibold ${col.align === "right" ? "text-right" : "text-left"}`}>{col.label}</th>
+                      <th key={col.key} scope="col" role="columnheader" tabIndex={0}
+                        aria-sort={sortKey === col.key ? (sortDir === 1 ? "ascending" : "descending") : "none"}
+                        onClick={() => toggleSort(col.key)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleSort(col.key); } }}
+                        title={`Sort by ${col.label}`}
+                        className={`cursor-pointer whitespace-nowrap px-2 py-1.5 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${col.align === "right" ? "text-right" : "text-left"}`}>
+                        {col.label}{sortKey === col.key ? (sortDir === 1 ? " ▲" : " ▼") : ""}
+                      </th>
                     ))}</tr>
                   </thead>
                   <tbody>
-                    {data.rows.map((r, i) => (
-                      <tr key={i} className={i % 2 ? "bg-muted/30" : ""}>
+                    {rows.map((r, i) => {
+                      const mid = rowMatchId(r);
+                      const go = () => { if (mid) navigate(matchScorecardPath(mid)); };
+                      return (
+                      <tr key={i}
+                        className={`transition-colors ${i % 2 ? "bg-muted/30" : ""} ${mid ? "cursor-pointer hover:bg-brand/10 focus-visible:bg-brand/10 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" : ""}`}
+                        {...(mid ? {
+                          role: "button" as const, tabIndex: 0,
+                          title: "Open this match's scorecard", "aria-label": "Open this match's scorecard",
+                          onClick: go,
+                          onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } },
+                        } : {})}>
                         {data.columns.map((col) => (
                           <td key={col.key} className={`whitespace-nowrap px-2 py-1 tabular-nums ${col.align === "right" ? "text-right" : "text-left"}`}>
                             {fmt(r[col.key], col)}
                           </td>
                         ))}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>}

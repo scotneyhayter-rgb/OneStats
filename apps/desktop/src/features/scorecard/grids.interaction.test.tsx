@@ -74,6 +74,23 @@ describe("player dropdown selection", () => {
     });
   });
 
+  it("opens and seeds the search when you tab in and start typing (no click needed)", async () => {
+    // Tab-and-type: focus the field by tabbing across the row, then type a name — the picker opens
+    // seeded with that first character and the input takes over, so a line is entered without the mouse.
+    listPeople.mockResolvedValue([frank]);
+    identityCandidates.mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<Harness onChange={() => {}} />);
+    const trigger = screen.getByRole("button", { name: "Batter 1" });
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+    await user.keyboard("F");            // typing on the focused trigger opens the picker, seeded with "F"
+    const searchbox = (await screen.findByPlaceholderText(/Search player/i)) as HTMLInputElement;
+    expect(searchbox.value).toBe("F");
+    await user.type(searchbox, "rank");  // continues straight into the now-focused input
+    expect(await screen.findByText("Frank Frederick")).toBeTruthy();
+  });
+
   it("offers a priority player (this innings' batter) even when the club-scoped search excludes them", async () => {
     // David batted as a fill-in; the club-scoped search returns nobody, but he must stay selectable
     listPeople.mockResolvedValue([]);
@@ -98,6 +115,34 @@ describe("player dropdown selection", () => {
     const option = await screen.findByText("David Padley");
     await user.click(option);
     expect(onChange).toHaveBeenCalledWith("pd");
+  });
+
+  it("returns focus to the field after a selection, so Tab keeps moving along the row", async () => {
+    // Regression: the results panel is a portal; on close, focus must return to the trigger and never
+    // fall to document.body (which would strand keyboard entry and break Tab across the line).
+    listPeople.mockResolvedValue([frank]);
+    identityCandidates.mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<Harness onChange={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Batter 1" }));
+    await user.type(await screen.findByPlaceholderText(/Search player/i), "Frank");
+    await user.click(await screen.findByText("Frank Frederick"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Batter 1" })));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("confirms the highlighted player on Tab and closes the picker", async () => {
+    listPeople.mockResolvedValue([frank]);
+    identityCandidates.mockResolvedValue([]);
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Batter 1" }));
+    await user.type(await screen.findByPlaceholderText(/Search player/i), "Frank");
+    await screen.findByText("Frank Frederick"); // results loaded -> first option highlighted
+    await user.keyboard("{Tab}");
+    expect(onChange).toHaveBeenCalledWith("p1");
+    await waitFor(() => expect(screen.queryByPlaceholderText(/Search player/i)).toBeNull());
   });
 
   it("can be cleared back to unknown", async () => {

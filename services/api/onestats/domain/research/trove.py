@@ -51,11 +51,13 @@ def _pick(d: Any, *keys: str) -> Any:
 
 
 def _newspaper_name(article: dict[str, Any]) -> str | None:
-    """The newspaper title, which v3 returns as a nested {id, value} object (or sometimes a string)."""
+    """The newspaper title. Trove v3 returns it as a nested object keyed ``title`` (e.g.
+    ``{"id": "19", "title": "The Hobart Town Courier (Tas. : 1827 - 1839)"}``); older/other shapes use
+    ``value`` or ``name``; sometimes it is a plain string. Handle them all (else the name shows blank)."""
     t = article.get("title")
     if isinstance(t, str):
         return t
-    return _pick(t, "value", "name")
+    return _pick(t, "title", "value", "name")
 
 
 def _decades_in_range(year_from: int | None, year_to: int | None) -> list[str]:
@@ -113,21 +115,29 @@ def search_newspapers(
     year_to: int | None = None,
     newspaper_title: str | None = None,
     n: int = 20,
+    sortby: str = "relevance",
     client: TroveClient | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     """Search Trove's digitised newspapers. Returns {query, total, results[], source}. Raises
-    :class:`TroveError` when no key is configured or the upstream call fails."""
+    :class:`TroveError` when no key is configured or the upstream call fails.
+
+    ``api_key`` / ``base_url`` override the global settings when supplied — this is how a workspace's
+    own stored Trove credential (resolved via :mod:`onestats.domain.integrations`) is used instead of
+    the ``ONESTATS_TROVE_API_KEY`` environment key, without this module reaching into the credential store.
+    """
     q = (query or "").strip()
     if not q:
         raise TroveError("Enter something to search for.")
     if client is None:
-        key = settings.trove_api_key
+        key = api_key or settings.trove_api_key
         if not key:
             raise TroveError(
                 "No Trove API key is configured. Add a free key from trove.nla.gov.au "
                 "(Me → For developers) to search historical newspapers."
             )
-        client = TroveClient(api_key=key, base_url=settings.trove_base_url)
+        client = TroveClient(api_key=key, base_url=base_url or settings.trove_base_url)
 
     # Optionally narrow the search text to a specific newspaper by name (Trove matches it in the query).
     full_q = f'{q} "{newspaper_title.strip()}"' if newspaper_title and newspaper_title.strip() else q
@@ -136,7 +146,7 @@ def search_newspapers(
         ("category", "newspaper"),
         ("encoding", "json"),
         ("n", max(1, min(n, 100))),
-        ("sortby", "dateasc"),
+        ("sortby", sortby if sortby in ("relevance", "dateasc", "datedesc") else "relevance"),
     ]
     for decade in _decades_in_range(year_from, year_to):
         params.append(("l-decade", decade))
@@ -147,7 +157,7 @@ def search_newspapers(
         data = client.result(params)
     except TroveError:
         raise
-    except Exception as exc:  # noqa: BLE001 — upstream/network error surfaced cleanly
+    except Exception as exc:
         raise TroveError(f"Could not reach Trove: {exc}") from exc
 
     out = _parse(data)

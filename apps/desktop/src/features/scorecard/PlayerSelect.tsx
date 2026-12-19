@@ -11,7 +11,7 @@
  */
 
 import { AlertTriangle, Check, Plus, Search, UserPlus, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge } from "../../components/ui/badge";
 import { api, ApiError, type Person, type PersonDuplicateCandidate } from "../../lib/api";
@@ -85,6 +85,12 @@ export function PlayerSelect({
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Stable ids for ARIA combobox/listbox wiring (one set per instance).
+  const baseId = useId();
+  const listboxId = `${baseId}-listbox`;
+  const optionId = (i: number) => `${baseId}-opt-${i}`;
+  const createId = `${baseId}-create`;
+
   const label = nameOf(value);
   const canCreate = query.trim().length > 0;
   // priority people (e.g. this innings' batters) are always offered, filtered by the query and
@@ -127,9 +133,18 @@ export function PlayerSelect({
     };
   }, [open, reposition]);
 
+  // Reliably move focus into the search input once the panel is actually mounted (it only renders when
+  // `open && pos`, and `pos` is set a tick later by the layout effect — a bare setTimeout on `open` could
+  // fire before the input exists, leaving focus on the trigger so the arrow keys felt dead). Latched so a
+  // scroll/resize reposition never steals focus back mid-interaction.
+  const focusedForOpen = useRef(false);
+  useEffect(() => { if (!open) focusedForOpen.current = false; }, [open]);
   useEffect(() => {
-    if (open) setTimeout(() => inputRef.current?.focus(), 0);
-  }, [open]);
+    if (open && pos && !focusedForOpen.current) {
+      focusedForOpen.current = true;
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [open, pos]);
 
   // ---- search (debounced) --------------------------------------------------------------------
   useEffect(() => {
@@ -176,13 +191,35 @@ export function PlayerSelect({
     [workspaceId],
   );
 
-  const pick = (opt: Option) => {
+  // When the panel closes we must not let focus fall back to document.body: the panel lives in a
+  // portal, so its unmount strands focus there and Tab would restart from the top of the page instead
+  // of continuing along the row. Return focus to the trigger, and optionally step to the adjacent cell
+  // so picking a player can flow straight into tab-across entry.
+  const restoreFocus = (advance: "fwd" | "back" | null = null) => {
+    // Deferred so the portal panel has unmounted before we read the document's tab order.
+    setTimeout(() => {
+      const t = triggerRef.current;
+      if (!t) return;
+      if (!advance) { t.focus(); return; }
+      const tabbables = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el === t);
+      const i = tabbables.indexOf(t);
+      if (i === -1) { t.focus(); return; }
+      (tabbables[i + (advance === "back" ? -1 : 1)] ?? t).focus();
+    }, 0);
+  };
+
+  const pick = (opt: Option, advance: "fwd" | "back" | null = null) => {
     // the name cache only needs id + display_name; a priority item carries no full record
     onPersonLoaded(opt.full ?? ({ id: opt.id, display_name: opt.display_name } as Person));
     onChange(opt.id);
     setOpen(false);
     setQuery("");
     void checkDuplicates(opt.id);
+    restoreFocus(advance);
   };
 
   // "Create new …" launches the shared Create Person wizard (prefilled with the search text),
@@ -204,6 +241,16 @@ export function PlayerSelect({
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
     else if (e.key === "Enter") { e.preventDefault(); chooseActive(); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); triggerRef.current?.focus(); }
+    else if (e.key === "Tab") {
+      // Tab confirms the highlighted player and moves straight on to the next cell, so a whole line
+      // can be entered without leaving the keyboard; Shift+Tab steps back. If the highlight is on the
+      // "Create new" row we launch the wizard instead; with nothing to pick we just move on.
+      const dir = e.shiftKey ? "back" : "fwd";
+      e.preventDefault();
+      if (active < options.length) pick(options[active], dir);
+      else if (canCreate) launchWizard();
+      else { setOpen(false); restoreFocus(dir); }
+    }
   };
 
   return (
@@ -214,6 +261,18 @@ export function PlayerSelect({
           type="button"
           disabled={disabled}
           onClick={() => setOpen((v) => !v)}
+          onKeyDown={(e) => {
+            // Tab-and-type: when the field is focused by tabbing across the row, start typing a name and
+            // the search panel opens seeded with that first character (no click needed). Arrow keys open
+            // the panel too. Space/Enter keep the native button activation (toggle open).
+            if (disabled || open) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); }
+            else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              e.preventDefault();
+              setQuery(e.key);
+              setOpen(true);
+            }
+          }}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-label={rest["aria-label"] ?? "Select player"}
@@ -244,6 +303,7 @@ export function PlayerSelect({
       {open && pos && createPortal(
         <div
           ref={panelRef}
+          id={listboxId}
           role="listbox"
           className="fixed z-[1000] flex flex-col rounded-[var(--radius-app)] border border-border bg-card p-2 shadow-lg"
           style={{ left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
@@ -254,6 +314,15 @@ export function PlayerSelect({
             placeholder={placeholder}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
+            autoFocus
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              optionCount === 0 ? undefined : active < options.length ? optionId(active) : (canCreate ? createId : undefined)
+            }
+            aria-label={rest["aria-label"] ?? "Search player"}
             className="mb-2 h-8 w-full shrink-0 rounded-[var(--radius-app)] border border-border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
           />
           {organisationId && (
@@ -272,7 +341,8 @@ export function PlayerSelect({
                   <button
                     type="button"
                     role="option"
-                    aria-selected={value === p.id}
+                    id={optionId(i)}
+                    aria-selected={active === i}
                     onMouseEnter={() => setActive(i)}
                     onClick={() => pick(p)}
                     className={`flex w-full items-center gap-2 rounded-[var(--radius-app)] px-2 py-1.5 text-left text-sm ${active === i ? "bg-muted" : "hover:bg-muted"}`}
@@ -289,11 +359,12 @@ export function PlayerSelect({
             <button
               type="button"
               role="option"
+              id={createId}
               aria-selected={active === options.length}
               onMouseEnter={() => setActive(options.length)}
               onClick={launchWizard}
               disabled={busy}
-              className={`mt-1 flex w-full shrink-0 items-center gap-2 rounded-[var(--radius-app)] border border-dashed border-border px-2 py-1.5 text-left text-sm text-brand ${active === results.length ? "bg-muted" : "hover:bg-muted"}`}
+              className={`mt-1 flex w-full shrink-0 items-center gap-2 rounded-[var(--radius-app)] border border-dashed border-border px-2 py-1.5 text-left text-sm text-brand ${active === options.length ? "bg-muted" : "hover:bg-muted"}`}
             >
               <UserPlus className="h-3.5 w-3.5" aria-hidden />
               Create New Person “{query.trim()}”

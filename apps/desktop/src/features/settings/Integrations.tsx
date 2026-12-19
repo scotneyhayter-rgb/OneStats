@@ -14,6 +14,7 @@ import { EmptyState } from "../../components/states/States";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
+import { ConfirmDialog } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import {
   api,
@@ -23,6 +24,7 @@ import {
   type IntegrationProvider,
 } from "../../lib/api";
 import { NoWorkspace, useManage } from "../manage/_shared";
+import { useToast } from "../../lib/toast";
 
 export function Integrations() {
   const { workspaceId, canManage } = useManage();
@@ -31,7 +33,7 @@ export function Integrations() {
   const [auditLog, setAuditLog] = useState<IntegrationAuditEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const toast = useToast();
 
   const load = useCallback(async () => {
     if (!workspaceId) return;
@@ -59,8 +61,8 @@ export function Integrations() {
   }
 
   const act = async (fn: () => Promise<unknown>, msg: string) => {
-    setBusy(true); setError(null); setFlash(null);
-    try { await fn(); setFlash(msg); await load(); }
+    setBusy(true); setError(null);
+    try { await fn(); toast.success(msg); await load(); }
     catch (e) { setError(e instanceof ApiError ? e.message : "Action failed."); }
     finally { setBusy(false); }
   };
@@ -71,7 +73,6 @@ export function Integrations() {
     <AppShell title="API & Integrations" subtitle="Connect external data providers for this workspace">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
         {error && <p className="rounded-[var(--radius-app)] border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
-        {flash && <p className="rounded-[var(--radius-app)] border border-success/40 bg-success/5 px-3 py-2 text-sm text-success">{flash}</p>}
 
         <p className="flex items-start gap-2 rounded-[var(--radius-app)] border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -109,6 +110,7 @@ function ProviderCard({ provider, credential, busy, workspaceId, act }: {
 }) {
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const [revoking, setRevoking] = useState(false);
   const configured = credential && credential.status === "active";
 
   const statusBadge = () => {
@@ -163,11 +165,23 @@ function ProviderCard({ provider, credential, busy, workspaceId, act }: {
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setRotating((r) => !r)}>
               <KeyRound className="h-4 w-4" aria-hidden /> Rotate secret
             </Button>
-            <Button size="sm" variant="outline" disabled={busy}
-              onClick={() => { if (confirm(`Revoke the ${provider.name} credential? The stored secret will be destroyed.`)) void act(() => api.integrationRevoke(workspaceId, credential.id), "Credential revoked."); }}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setRevoking(true)}>
               <Trash2 className="h-4 w-4" aria-hidden /> Revoke
             </Button>
           </div>
+          <ConfirmDialog
+            open={revoking}
+            title={`Revoke ${provider.name} credential`}
+            description={`The stored secret will be permanently destroyed and this integration will stop working. This cannot be undone.`}
+            confirmLabel="Revoke credential"
+            danger
+            busy={busy}
+            onCancel={() => setRevoking(false)}
+            onConfirm={async () => {
+              await act(() => api.integrationRevoke(workspaceId, credential.id), "Credential revoked.");
+              setRevoking(false);
+            }}
+          />
           {rotating && (
             <CredentialForm provider={provider} secretsOnly busy={busy} submitLabel="Replace secret"
               onCancel={() => setRotating(false)}

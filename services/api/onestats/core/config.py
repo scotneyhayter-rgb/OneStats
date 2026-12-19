@@ -39,6 +39,14 @@ class Settings(BaseSettings):
         ]
     )
 
+    # --- Web-app serving (optional) ---
+    # When True, the backend also serves the built frontend SPA so the whole app runs from ONE origin
+    # (http://<host>:<port>/ serves the app, /api/... the API) — no CORS needed. Off by default so the
+    # packaged desktop build is unaffected. frontend_dist points at the built SPA (apps/desktop/dist);
+    # None → a best-effort guess next to the repo.
+    serve_frontend: bool = Field(default=False)
+    frontend_dist: str | None = Field(default=None)
+
     # --- Database (least-privilege onestats_app role) ---
     db_host: str = Field(default="localhost")
     db_port: int = Field(default=5432)
@@ -57,6 +65,18 @@ class Settings(BaseSettings):
 
     # --- Media / logo uploads (workspace-isolated; deliverable 9/20) ---
     media_root: str = Field(default="media")
+    # --- S3-compatible object storage (optional; cloud / shared deployments) ---
+    # When s3_bucket is set the 's3' media provider becomes available (needs boto3 installed). endpoint_url
+    # targets R2/MinIO (omit for AWS). Credentials come from env (ONESTATS_S3_*) and are never committed.
+    s3_bucket: str | None = Field(default=None)
+    s3_endpoint_url: str | None = Field(default=None)
+    s3_region: str | None = Field(default=None)
+    s3_access_key_id: str | None = Field(default=None)
+    s3_secret_access_key: str | None = Field(default=None)
+    s3_prefix: str | None = Field(default=None)
+    # Where NEW media uploads are stored: "internal" (default, local disk) or "s3" (object storage).
+    # Serving and migration handle any provider; set this to "s3" in the cloud so uploads skip local disk.
+    media_provider: str = Field(default="internal")
     max_logo_bytes: int = Field(default=2_000_000)  # 2 MB
     max_logo_pixels: int = Field(default=4096)  # per side; anti decompression-bomb
     # Player/person profile photos — larger than logos (phone photos), still bounded for safety.
@@ -91,6 +111,11 @@ class Settings(BaseSettings):
     # Local file where the one-time super-admin setup token is written on first run
     # (gitignored; operator-readable). Never logged.
     setup_token_file: str = Field(default=".onestats-setup-token")
+    # Headless/cloud first-run: when set, this operator-chosen value IS the one-time setup token (only
+    # its hash is stored; the plaintext is never written to a file or logged). Needed where the container
+    # filesystem is ephemeral and unreadable (e.g. a Render free web service): set a strong value, create
+    # the Super Admin with it, then remove it. When unset, a random token is generated to the file above.
+    setup_token: str | None = Field(default=None)
 
     # Phase 15 publishing: the base URL public report/profile snapshots are served from (static host or a
     # future central service). Display/export only — None when not yet deployed. No recurring cost implied.
@@ -99,9 +124,13 @@ class Settings(BaseSettings):
     # --- Update system (release management) ---
     # Release channel this server reports to clients: "stable" (default) or "testing".
     release_channel: str = Field(default="stable")
-    # HTTPS URL of the update manifest (e.g. Tauri latest.json / release index). None → the update
-    # service is "not configured" and the app simply reports no remote updates (no recurring cost).
-    release_manifest_url: str | None = Field(default=None)
+    # HTTPS URL of the update manifest (Tauri latest.json). Defaults to the official OneStats public
+    # GitHub Releases endpoint (scotneyhayter-rgb/OneStats); the desktop updater fetches & verifies it
+    # directly — the server never proxies downloads. Override with ONESTATS_RELEASE_MANIFEST_URL, or set
+    # it to None to report "no update service configured". No recurring cost (GitHub Releases is free).
+    release_manifest_url: str | None = Field(
+        default="https://github.com/scotneyhayter-rgb/OneStats/releases/latest/download/latest.json"
+    )
     # Minutes between automatic (non-blocking) update checks in the desktop app.
     update_check_interval_minutes: int = Field(default=240)
     # Directory for pre-update database backups. None → <media_root>/backups.

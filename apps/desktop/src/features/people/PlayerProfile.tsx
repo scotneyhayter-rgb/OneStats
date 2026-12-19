@@ -15,9 +15,11 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Select } from "../../components/ui/select";
+import { PlayerTrophyCabinet } from "../awards/PlayerTrophyCabinet";
 import { ResearchThisButton } from "../research/ResearchThisButton";
 import { api, ApiError, type PlayerAnalysis, type PlayerFullProfile } from "../../lib/api";
 import { formatDate, useDateStyle } from "../../lib/dates";
+import { useToast } from "../../lib/toast";
 import { openBlobUrl } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-context";
 
@@ -37,6 +39,27 @@ function num(v: unknown, dp?: number): string {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "number") return dp != null ? v.toFixed(dp) : String(v);
   return String(v);
+}
+
+/** Keep only the highest milestone reached in each ladder — e.g. just "2500 career runs", not every
+ * 100 / 500 / 1000 below it — while keeping count badges ("8× Five-Wicket Innings", "1× Hat-trick") as
+ * the distinct achievements they are. Mirrors the published export (_collapse_badge_ladders) so the
+ * in-app header badges read the same as the exported profile. */
+export function collapseBadgeLadders<T extends { label: string; category?: string; state?: string }>(calculated: T[]): T[] {
+  const best = new Map<string, { n: number; badge: T }>();
+  const order: string[] = [];
+  const counts: T[] = [];
+  for (const badge of calculated) {
+    const label = badge.label ?? "";
+    if (label.includes("×")) { counts.push(badge); continue; }   // a count badge — not a ladder, keep every one
+    const cat = badge.category || label;
+    const m = label.match(/^\s*(\d+)/);
+    const n = m ? parseInt(m[1], 10) : 0;
+    const cur = best.get(cat);
+    if (!cur) { order.push(cat); best.set(cat, { n, badge }); }
+    else if (n > cur.n) best.set(cat, { n, badge });
+  }
+  return [...order.map((c) => best.get(c)!.badge), ...counts];
 }
 
 /** Title-case a code/label for display: "all_rounder" -> "All Rounder", "bowler" -> "Bowler". */
@@ -114,11 +137,13 @@ export function PlayerProfile() {
   const { personId } = useParams();
   const { current } = useWorkspace();
   const navigate = useNavigate();
+  const toast = useToast();
   const dateStyle = useDateStyle();   // re-render when the date-format preference changes
   const [full, setFull] = useState<PlayerFullProfile | null>(null);
   const [name, setName] = useState<string>("Player");
   const [photos, setPhotos] = useState<{ id: string; caption: string | null }[]>([]);
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
+  const [clubLogos, setClubLogos] = useState<Record<string, string>>({});   // org_id → logo object URL
   const [matches, setMatches] = useState<Record<string, unknown>[] | null>(null);
   const [analysis, setAnalysis] = useState<PlayerAnalysis | null>(null);
   const [splitDim, setSplitDim] = useState<"opposition" | "ground" | "grade" | "format">("opposition");
@@ -145,17 +170,20 @@ export function PlayerProfile() {
   }, [current, personId, clubFilter]);
   useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    // match data backs both the Matches table and the per-match charts on Batting/Bowling
-    if (!current || !personId || matches || !["matches", "batting", "bowling"].includes(tab)) return;
-    api.profileMatches(current.id, personId).then(setMatches).catch(() => setMatches([]));
-  }, [tab, current, personId, matches]);
+  // Changing the club scope invalidates the on-demand match/analysis data so it refetches for the new club.
+  useEffect(() => { setMatches(null); setAnalysis(null); }, [clubFilter]);
 
   useEffect(() => {
-    // career analysis (splits / best / partnerships / charts) — loaded on demand
+    // match data backs both the Matches table and the per-match charts on Batting/Bowling
+    if (!current || !personId || matches || !["overview", "matches", "batting", "bowling"].includes(tab)) return;
+    api.profileMatches(current.id, personId, clubFilter || undefined).then(setMatches).catch(() => setMatches([]));
+  }, [tab, current, personId, matches, clubFilter]);
+
+  useEffect(() => {
+    // career analysis (splits / best / partnerships / charts) — loaded on demand, scoped to the chosen club
     if (!current || !personId || analysis || !["splits", "best", "partnerships", "analysis"].includes(tab)) return;
-    api.profileAnalysis(current.id, personId).then(setAnalysis).catch(() => setAnalysis(null));
-  }, [tab, current, personId, analysis]);
+    api.profileAnalysis(current.id, personId, clubFilter || undefined).then(setAnalysis).catch(() => setAnalysis(null));
+  }, [tab, current, personId, analysis, clubFilter]);
 
   // Distinct clubs the player has represented (one entry per club, not per team), for the club selector.
   const clubOptions = useMemo(() => {
@@ -163,6 +191,19 @@ export function PlayerProfile() {
     for (const cl of full?.clubs ?? []) if (!seen.has(cl.org_id)) seen.set(cl.org_id, cl.club);
     return [...seen].map(([org_id, club]) => ({ org_id, club }));
   }, [full]);
+
+  // Club crests for the header — each club's uploaded logo (none → nothing shown, never a placeholder).
+  useEffect(() => {
+    if (!current) return;
+    let revoked = false;
+    clubOptions.forEach(({ org_id }) => {
+      if (clubLogos[org_id]) return;
+      api.orgLogoObjectUrl(current.id, org_id).then((u) => {
+        if (u && !revoked) setClubLogos((m) => ({ ...m, [org_id]: u }));
+      }).catch(() => {});
+    });
+    return () => { revoked = true; };
+  }, [current, clubOptions, clubLogos]);
 
   // Per-match chart points (chronological), so even a single-season player shows a trend per innings/match.
   const matchCharts = useMemo(() => {
@@ -180,6 +221,53 @@ export function PlayerProfile() {
       cumRuns: ordered.map((r, i) => { cum += Number(r.runs ?? 0); return { label: label(r, i), value: cum }; }),
     };
   }, [matches]);
+
+  // Form guide for the Overview tab: the last 10 matches, oldest → newest, batting score + wickets.
+  const recentForm = useMemo(() => {
+    const rows = (matches ?? []).filter(Boolean);
+    const ordered = [...rows].sort((a, b) => String(b.match_date ?? "").localeCompare(String(a.match_date ?? "")));
+    return ordered.slice(0, 10).reverse().map((r) => {
+      const runs = r.runs == null ? null : Number(r.runs);
+      const wk = r.wickets == null ? null : Number(r.wickets);
+      return {
+        runs, wk, notOut: r.out === false && runs != null,
+        date: r.match_date ? String(r.match_date).slice(0, 10) : "",
+        opp: r.opposition ? String(r.opposition) : "",
+      };
+    });
+  }, [matches]);
+
+  // Next career milestone per discipline (career-wide, like the badges) — only started disciplines (total
+  // > 0) with a target still ahead. Mirrors the export's milestone-progress panel.
+  const milestoneProgress = useMemo(() => {
+    const order = ["runs", "wickets", "matches", "catches", "stumpings"] as const;
+    const metrics = full?.milestones?.metrics ?? {};
+    return order
+      .map((k) => metrics[k])
+      .filter((m) => m && m.total > 0 && m.next)
+      .map((m) => {
+        const threshold = m!.next!.threshold;
+        const pct = threshold ? Math.max(0, Math.min(100, Math.round((m!.total / threshold) * 100))) : 0;
+        return { label: m!.label, total: m!.total, threshold, toGo: m!.next!.to_go, km: m!.known_minimum, pct };
+      });
+  }, [full]);
+
+  // Head-to-head favourites from the opposition/ground splits — top run-scoring & wicket-taking opponents
+  // and the most productive ground. Mirrors the export's Splits highlight.
+  const headToHead = useMemo(() => {
+    const sp = analysis?.splits as Record<string, { batting?: Record<string, unknown>[]; bowling?: Record<string, unknown>[] }> | undefined;
+    if (!sp) return null;
+    const named = (rows?: Record<string, unknown>[]) => (rows ?? []).filter((r) => String(r.label ?? "Unknown") !== "Unknown");
+    const topBat = named(sp.opposition?.batting).find((r) => Number(r.runs ?? 0) > 0);
+    const topBowl = named(sp.opposition?.bowling).reduce<Record<string, unknown> | null>(
+      (a, b) => (Number(b.wickets ?? 0) > Number(a?.wickets ?? 0) ? b : a), null);
+    const topGrd = named(sp.ground?.batting).find((r) => Number(r.runs ?? 0) > 0);
+    const cards: { k: string; n: string; b: string; s: string }[] = [];
+    if (topBat) cards.push({ k: "Most runs vs", n: String(topBat.label), b: `${num(topBat.runs)} runs`, s: `avg ${num(topBat.average, 2)} · ${num(topBat.innings)} inns` });
+    if (topBowl && Number(topBowl.wickets ?? 0) > 0) cards.push({ k: "Most wickets vs", n: String(topBowl.label), b: `${num(topBowl.wickets)} wkts`, s: `avg ${num(topBowl.average, 2)} · BB ${String(topBowl.best ?? "—")}` });
+    if (topGrd) cards.push({ k: "Favourite ground", n: String(topGrd.label), b: `${num(topGrd.runs)} runs`, s: `avg ${num(topGrd.average, 2)}` });
+    return cards.length ? cards : null;
+  }, [analysis]);
 
   useEffect(() => {
     if (!current || tab !== "media" || photos.length === 0) return;
@@ -224,20 +312,27 @@ export function PlayerProfile() {
 
   const publishProfile = async () => {
     try {
-      await api.publicationCreate(current.id, { kind: "player_profile", person_id: personId!, title: name });
+      // Publish for the club currently selected above (or the whole career when "all clubs" is chosen),
+      // so a club's website shows only that club's statistics.
+      const clubName = clubOptions.find((c) => c.org_id === clubFilter)?.club;
+      await api.publicationCreate(current.id, {
+        kind: "player_profile", person_id: personId!, title: name,
+        filters: clubFilter ? { organisation_id: clubFilter } : {},
+      });
       setError(null);
-      window.alert("Published to a permanent public URL. Manage it under Website Publishing.");
+      toast.success(clubFilter
+        ? `Published ${name}'s profile for ${clubName ?? "the selected club"} — only this club's stats are shown. Open Preview under Website Publishing to view or download it.`
+        : `Published ${name}'s whole-career profile (all clubs). Open Preview under Website Publishing to view or download it.`);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not publish this profile (admins only).");
+      toast.error(e instanceof ApiError ? e.message : "Could not publish this profile (admins only).");
     }
   };
 
-  const statCard = (label: string, value: unknown, dp?: number, flag?: boolean) => (
+  const statCard = (label: string, value: unknown, dp?: number) => (
     <div className="rounded-[var(--radius-app)] border border-border p-3">
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="flex items-baseline gap-1">
         <span className="text-2xl font-semibold tabular-nums">{num(value, dp)}</span>
-        {flag && <Badge variant="warning">min.</Badge>}
       </div>
     </div>
   );
@@ -295,7 +390,12 @@ export function PlayerProfile() {
                 <Badge variant="brand"><Trophy className="mr-1 h-3 w-3" aria-hidden />
                   {full!.grand_finals.premierships}× premiership{full!.grand_finals.premierships === 1 ? "" : "s"}</Badge>
               )}
-              {(full?.clubs ?? []).slice(0, 2).map((cl) => <span key={cl.team_id} className="text-muted-foreground">{cl.club}</span>)}
+              {(full?.clubs ?? []).slice(0, 2).map((cl) => (
+                <span key={cl.team_id} className="flex items-center gap-1 text-muted-foreground">
+                  {clubLogos[cl.org_id] && <img src={clubLogos[cl.org_id]} alt="" className="h-4 w-4 rounded-sm object-contain" />}
+                  {cl.club}
+                </span>
+              ))}
             </div>
           </div>
           {(full?.detail?.numbers ?? []).length > 0 && (
@@ -306,7 +406,8 @@ export function PlayerProfile() {
           <div className={`flex flex-wrap gap-2 ${(full?.detail?.numbers ?? []).length > 0 ? "" : "ml-auto"}`}>
             <ResearchThisButton query={`${name} cricket player records statistics`}
               context={{ player: name, club: (full?.clubs ?? [])[0]?.club }} />
-            <Button size="sm" variant="outline" onClick={() => navigate("/people")}>Directory</Button>
+            <Button size="sm" variant="outline"
+              onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/people"))}>Directory</Button>
             <Button size="sm" variant="outline" onClick={() => void publishProfile()}>Publish</Button>
             <Button size="sm" onClick={() => void exportPdf()}><Download className="h-4 w-4" aria-hidden /> Export PDF</Button>
           </div>
@@ -353,14 +454,14 @@ export function PlayerProfile() {
           </div>
           {c?.has_batting && (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {statCard("Runs", bat.runs, undefined, Boolean(bat.runs_known_minimum))}
+              {statCard("Runs", bat.runs)}
               {statCard("Bat average", bat.average, 2)}
               {statCard("Highest", highest)}
             </div>
           )}
           {c?.has_bowling && (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {statCard("Wickets", bowl.wickets, undefined, Boolean(bowl.wickets_known_minimum))}
+              {statCard("Wickets", bowl.wickets)}
               {statCard("Bowl average", bowl.average, 2)}
               {statCard("Best bowling", bestBowling)}
             </div>
@@ -446,18 +547,58 @@ export function PlayerProfile() {
                       <li key={i} className="flex items-center gap-2 py-1.5 text-sm">
                         <Trophy className="h-4 w-4 shrink-0 text-brand" aria-hidden /><span>{r.title}</span>
                         <span className="ml-auto font-semibold tabular-nums">{typeof r.value === "number" ? num(r.value) : r.value}</span>
-                        {r.known_minimum && <Badge variant="warning">min.</Badge>}
                       </li>
                     ))}
                   </ul>
                 </section>
               )}
 
+              {recentForm.length > 0 && (
+                <div className="border-t border-border/50 pt-3">
+                  <h3 className="text-sm font-semibold">Recent form</h3>
+                  <p className="text-xs text-muted-foreground">Last {recentForm.length} matches — batting score, and wickets below</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {recentForm.map((f, i) => (
+                      <div key={i} title={[f.date, f.opp && `v ${f.opp}`].filter(Boolean).join(" · ")}
+                        className={`min-w-[42px] rounded-lg border px-2 py-1 text-center leading-tight ${
+                          f.runs != null && f.runs >= 100 ? "border-brand bg-brand/10"
+                            : f.runs != null && f.runs >= 50 ? "border-brand" : "border-border"
+                        } ${f.wk != null && f.wk >= 5 ? "border-b-[3px] !border-b-brand"
+                          : f.wk != null && f.wk >= 3 ? "border-b-[3px] !border-b-brand/40" : ""}`}>
+                        <b className="block text-[15px]">{f.runs == null ? "·" : `${f.runs}${f.notOut ? "*" : ""}`}</b>
+                        <span className="block min-h-[13px] text-[11px] text-muted-foreground">{f.wk ? `${f.wk}w` : ""}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {milestoneProgress.length > 0 && (
+                <div className="border-t border-border/50 pt-3">
+                  <h3 className="text-sm font-semibold">Milestone progress</h3>
+                  <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {milestoneProgress.map((m, i) => (
+                      <div key={i} className="rounded-xl border border-border bg-card px-3 py-2">
+                        <div className="flex justify-between gap-2 text-[13px]">
+                          <span>{m.label}</span>
+                          <b className="tabular-nums">{m.km ? "≥ " : ""}{num(m.total)} / {num(m.threshold)}</b>
+                        </div>
+                        <div className="mt-1.5 h-[7px] overflow-hidden rounded-full bg-muted">
+                          <div className="h-full bg-brand" style={{ width: `${m.pct}%` }} />
+                        </div>
+                        <div className="mt-1 text-[11px] text-muted-foreground">{m.km ? "≤ " : ""}{num(m.toGo)} to go</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {(full?.badges.calculated.length ?? 0) > 0 && (
                 <div className="flex flex-wrap gap-1.5 border-t border-border/50 pt-3">
-                  {full!.badges.calculated.slice(0, 12).map((b, i) => (
+                  {collapseBadgeLadders(full!.badges.calculated).map((b, i) => (
                     <Badge key={i} variant={b.state === "achieved_confirmed" ? "success" : "warning"}>
                       <Award className="mr-1 h-3 w-3" aria-hidden />{b.label}
+                      {b.state?.includes("known_minimum") ? " ≥" : ""}
                     </Badge>
                   ))}
                 </div>
@@ -469,7 +610,7 @@ export function PlayerProfile() {
             <>
               <h3 className="text-sm font-semibold">Batting</h3>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {statCard("Innings", bat.innings)}{statCard("Not outs", bat.not_outs)}{statCard("Runs", bat.runs, undefined, Boolean(bat.runs_known_minimum))}
+                {statCard("Innings", bat.innings)}{statCard("Not outs", bat.not_outs)}{statCard("Runs", bat.runs)}
                 {statCard("Highest", highest)}{statCard("Average", bat.average, 2)}{statCard("Strike rate", bat.strike_rate, 2)}
                 {statCard("50s", bat.fifties)}{statCard("100s", bat.hundreds)}{statCard("Ducks", bat.ducks)}
                 {statCard("Fours", bat.fours)}{statCard("Sixes", bat.sixes)}
@@ -489,10 +630,11 @@ export function PlayerProfile() {
               <h3 className="text-sm font-semibold">Bowling</h3>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {statCard("Innings", bowl.innings)}{statCard("Overs", bowl.overs, 1)}{statCard("Maidens", bowl.maidens)}
-                {statCard("Runs", bowl.runs)}{statCard("Wickets", bowl.wickets, undefined, Boolean(bowl.wickets_known_minimum))}
+                {statCard("Runs", bowl.runs)}{statCard("Wickets", bowl.wickets)}
                 {statCard("Average", bowl.average, 2)}{statCard("Economy", bowl.economy, 2)}{statCard("Strike rate", bowl.strike_rate, 2)}
                 {statCard("Best bowling", bestBowling)}
                 {statCard("5wi", bowl.five_wkt_innings)}{statCard("Best (match)", bowl.best_match_wickets)}
+                {statCard("Hat-tricks", bowl.hat_tricks)}
               </div>
               {matchCharts.count > 0 && (
                 <div className="grid gap-4 border-t border-border pt-3 sm:grid-cols-2">
@@ -515,11 +657,33 @@ export function PlayerProfile() {
           )}
 
           {tab === "captaincy" && c?.has_captaincy && (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {statCard("Captained", capt.captained)}{statCard("Wins", capt.wins)}{statCard("Losses", capt.losses)}
-              {statCard("Draws", capt.draws)}{statCard("Ties", capt.ties)}{statCard("GF captained", capt.gf_captained)}
-              {statCard("GF wins", capt.gf_wins)}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {statCard("Captained", capt.captained)}{statCard("Wins", capt.wins)}{statCard("Losses", capt.losses)}
+                {statCard("Draws", capt.draws)}{statCard("Ties", capt.ties)}{statCard("GF captained", capt.gf_captained)}
+                {statCard("GF wins", capt.gf_wins)}
+              </div>
+              {(() => {
+                const segs = [
+                  { k: "won", label: "Won", v: Number(capt.wins) || 0, cls: "bg-brand" },
+                  { k: "lost", label: "Lost", v: Number(capt.losses) || 0, cls: "bg-[#c0504d]" },
+                  { k: "drawn", label: "Drawn", v: Number(capt.draws) || 0, cls: "bg-[#7e8794]" },
+                  { k: "tied", label: "Tied", v: Number(capt.ties) || 0, cls: "bg-[#caa63d]" },
+                ].filter((s) => s.v > 0);
+                const total = segs.reduce((s, x) => s + x.v, 0);
+                if (total === 0) return null;
+                return (
+                  <div className="mt-3 max-w-[520px]">
+                    <div className="flex h-3.5 overflow-hidden rounded-full bg-muted">
+                      {segs.map((s) => <div key={s.k} className={`h-full ${s.cls}`} style={{ width: `${(s.v / total) * 100}%` }} />)}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-muted-foreground">
+                      {segs.map((s) => <span key={s.k} className="flex items-center gap-1.5"><i className={`inline-block h-2.5 w-2.5 rounded-[3px] ${s.cls}`} />{s.label} {s.v}</span>)}
+                    </div>
+                  </div>
+                );
+              })()}
+            </>
           )}
           {tab === "captaincy" && !c?.has_captaincy && <p className="text-xs text-muted-foreground">No captaincy history recorded.</p>}
 
@@ -534,14 +698,25 @@ export function PlayerProfile() {
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {statCard("Grand finals", gf.appearances)}
                   {statCard("Premierships", gf.premierships)}
-                  {gf.has_batting && statCard("GF runs", gfb.runs, undefined, Boolean(gfb.runs_known_minimum))}
+                  {gf.has_batting && statCard("GF runs", gfb.runs)}
                   {gf.has_batting && statCard("GF average", gfb.average, 2)}
                   {gf.has_batting && statCard("GF highest", gfb.highest_score)}
-                  {gf.has_bowling && statCard("GF wickets", gfw.wickets, undefined, Boolean(gfw.wickets_known_minimum))}
+                  {gf.has_bowling && statCard("GF wickets", gfw.wickets)}
                   {gf.has_bowling && statCard("GF best (match)", gfw.best_match_wickets)}
                   {gf.has_captaincy && statCard("GF captained", gfc.captained)}
                   {gf.has_captaincy && statCard("GF won as captain", gfc.gf_wins)}
                 </div>
+                {(() => {
+                  const app = Number(gf.appearances) || 0, prem = Number(gf.premierships) || 0;
+                  const pct = app ? Math.min(100, Math.round((prem / app) * 100)) : 0;
+                  return (
+                    <div className="mt-3 max-w-[360px] rounded-xl border border-border bg-card px-3 py-2">
+                      <div className="flex justify-between text-[13px]"><span>Premiership rate</span><b className="tabular-nums">{num(prem)} / {num(app)}</b></div>
+                      <div className="mt-1.5 h-[7px] overflow-hidden rounded-full bg-muted"><div className="h-full bg-brand" style={{ width: `${pct}%` }} /></div>
+                      <div className="mt-1 text-[11px] text-muted-foreground">{pct}% of grand finals won</div>
+                    </div>
+                  );
+                })()}
                 <p className="text-xs text-muted-foreground">
                   Premierships count grand finals {name}&rsquo;s team won while they featured — a recorded result, never inferred.
                 </p>
@@ -595,6 +770,18 @@ export function PlayerProfile() {
                   <option value="grade">By grade</option><option value="format">By format</option>
                 </select>
               </div>
+              {headToHead && (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {headToHead.map((card, i) => (
+                    <div key={i} className="flex flex-col gap-0.5 rounded-xl border border-border bg-card px-3 py-2">
+                      <span className="text-[11px] uppercase tracking-wide text-muted-foreground">{card.k}</span>
+                      <b className="text-[15px]">{card.n}</b>
+                      <span className="text-[13px] font-semibold text-brand">{card.b}</span>
+                      <span className="text-[11.5px] text-muted-foreground">{card.s}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {!analysis ? <p className="text-xs text-muted-foreground">Loading…</p> : (() => {
                 const dl = splitDim[0].toUpperCase() + splitDim.slice(1);
                 return (<div className="flex flex-col gap-4">
@@ -661,10 +848,25 @@ export function PlayerProfile() {
                     <LineChart title="Run scores (by innings)" points={analysis.scores.innings.map((s, i) => ({ label: s.date ? formatDate(s.date, dateStyle) : `#${i + 1}`, value: s.runs }))} />
                     <BarChart title="Score frequency" points={analysis.scores.frequency.map((f) => ({ label: f.range, value: f.count }))} />
                   </div>
+                  {(analysis.spells?.innings.length ?? 0) > 0 && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <LineChart title="Wickets (by innings)" points={analysis.spells.innings.map((s, i) => ({ label: s.date ? formatDate(s.date, dateStyle) : `#${i + 1}`, value: s.wickets }))} />
+                      <BarChart title="Wickets per innings" points={analysis.spells.frequency.map((f) => ({ label: f.range, value: f.count }))} />
+                    </div>
+                  )}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div><h4 className="mb-1 text-xs font-semibold">How out</h4>
-                      {analysis.dismissals.how_out.length === 0 ? <p className="text-xs text-muted-foreground">No dismissals recorded.</p> :
-                        analysis.dismissals.how_out.map((h, i) => (<div key={i} className="flex justify-between border-b border-border/50 py-1 text-sm"><span className="capitalize">{h.type}</span><span className="tabular-nums">{h.count}</span></div>))}</div>
+                      {analysis.dismissals.how_out.length === 0 ? <p className="text-xs text-muted-foreground">No dismissals recorded.</p> : (() => {
+                        const total = analysis.dismissals.how_out.reduce((s, h) => s + (Number(h.count) || 0), 0) || 1;
+                        return (<div className="flex flex-col gap-1.5">
+                          {analysis.dismissals.how_out.map((h, i) => (
+                            <div key={i}>
+                              <div className="flex justify-between text-sm"><span className="capitalize">{h.type}</span><span className="tabular-nums">{h.count}</span></div>
+                              <div className="mt-0.5 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-brand" style={{ width: `${Math.max(2, Math.round(((Number(h.count) || 0) / total) * 100))}%` }} /></div>
+                            </div>
+                          ))}
+                        </div>);
+                      })()}</div>
                     <div><h4 className="mb-1 text-xs font-semibold">Dismissed by (most)</h4>
                       {analysis.dismissals.dismissed_by.length === 0 ? <p className="text-xs text-muted-foreground">—</p> :
                         analysis.dismissals.dismissed_by.map((d, i) => (<div key={i} className="flex justify-between border-b border-border/50 py-1 text-sm"><span>{d.player}</span><span className="tabular-nums">{d.count}</span></div>))}</div>
@@ -704,21 +906,45 @@ export function PlayerProfile() {
             </>
           )}
 
-          {tab === "awards" && (
-            <>
-              <h3 className="text-sm font-semibold">Awards & Honours</h3>
-              {(full?.honours.length ?? 0) === 0 ? <p className="text-xs text-muted-foreground">None recorded.</p> :
-                full!.honours.map((h, i) => (
-                  <div key={i} className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-sm first:border-0">
-                    <Medal className="h-4 w-4 text-brand" aria-hidden />
-                    <span className="font-medium">{String(h.title)}</span>
-                    <Badge variant="muted">{String(h.award_category ?? h.honour_type).replace(/_/g, " ")}</Badge>
-                    {h.awarded_season ? <span className="text-xs text-muted-foreground">{String(h.awarded_season)}</span> : null}
-                  </div>
-                ))}
-              <p className="text-xs text-muted-foreground">Honours are explicitly recorded and authorised — never inferred from statistics.</p>
-            </>
-          )}
+          {tab === "awards" && (() => {
+            // Honour-grade memberships (Life Member, Honorary Member) are recorded as recognition, not
+            // honour rows, so surface them here too — otherwise a Life Member's Awards tab, which reads
+            // only the honour table, would read "None recorded". The hero shows these as gold chips.
+            const memberships = (full?.detail?.recognition ?? []).filter((r) => /life member|honorary member/i.test(r.label));
+            const honoursList = full?.honours ?? [];
+            return (
+              <>
+                <h3 className="text-sm font-semibold">Awards & Honours</h3>
+                {honoursList.length === 0 && memberships.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">None recorded.</p>
+                ) : (
+                  <>
+                    {memberships.map((r, i) => (
+                      <div key={`m${i}`} className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-sm first:border-0">
+                        <Medal className="h-4 w-4 text-[#d4af37]" aria-hidden />
+                        <span className="font-medium">{r.label}</span>
+                        <Badge variant="muted">Membership</Badge>
+                        {r.seasons.length > 0 ? <span className="text-xs text-muted-foreground">{r.seasons.join(", ")}</span> : null}
+                      </div>
+                    ))}
+                    {honoursList.map((h, i) => (
+                      <div key={i} className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-sm first:border-0">
+                        <Medal className="h-4 w-4 text-brand" aria-hidden />
+                        <span className="font-medium">{String(h.title)}</span>
+                        <Badge variant="muted">{String(h.award_category ?? h.honour_type).replace(/_/g, " ")}</Badge>
+                        {h.awarded_season ? <span className="text-xs text-muted-foreground">{String(h.awarded_season)}</span> : null}
+                      </div>
+                    ))}
+                  </>
+                )}
+                <p className="text-xs text-muted-foreground">Honours are explicitly recorded and authorised — never inferred from statistics.</p>
+                <div className="mt-4 border-t border-border pt-3">
+                  <h3 className="mb-2 text-sm font-semibold">Trophy Cabinet</h3>
+                  {personId && <PlayerTrophyCabinet personId={personId} />}
+                </div>
+              </>
+            );
+          })()}
 
           {tab === "media" && (
             <>

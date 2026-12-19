@@ -9,6 +9,7 @@ from onestats.api.v1 import (
     ask,
     auth,
     autosync,
+    awards,
     batting,
     bowling,
     branding,
@@ -36,8 +37,8 @@ from onestats.api.v1 import (
     people_import,
     platform,
     playing_conditions,
-    preferences,
     portal,
+    preferences,
     premierships,
     profiles,
     public,
@@ -96,6 +97,7 @@ api_v1.include_router(partnerships.router)
 api_v1.include_router(participation.router)
 api_v1.include_router(stats.router)
 api_v1.include_router(records.router)
+api_v1.include_router(awards.router)
 api_v1.include_router(premierships.router)
 api_v1.include_router(ask.router)
 api_v1.include_router(publications.router)

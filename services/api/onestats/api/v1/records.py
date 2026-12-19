@@ -97,7 +97,7 @@ def person_milestones(workspace_id: UUID, person_id: UUID, settings: SettingsDep
 @router.get("/upcoming")
 def upcoming(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx, window: int | None = None,
              organisation_id: UUID | None = None) -> list[dict[str, Any]]:
-    # window omitted → per-metric defaults (runs 50, wickets 10, matches 10); a value overrides all.
+    # window omitted → per-metric defaults (matches 10, wickets 10, fielding 5, runs 50 / 100 past 1000); a value overrides all.
     with workspace_transaction(_engine(settings), workspace_id) as conn:
         return milestones.upcoming_for_workspace(conn, workspace_id, window=window,
                                                  organisation_id=organisation_id)
@@ -151,6 +151,15 @@ def list_honours(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx, honour
                  person_id: UUID | None = None) -> list[dict[str, Any]]:
     with workspace_transaction(_engine(settings), workspace_id) as conn:
         return [_s(r) for r in honours.list_honours(conn, workspace_id, honour_type=honour_type, person_id=person_id)]
+
+
+@router.get("/honorary-members")
+def list_honorary_members(workspace_id: UUID, settings: SettingsDep, ctx: ViewCtx) -> list[dict[str, Any]]:
+    """Unified Life Members & honorary recognition for the Records page: dedicated honour records AND
+    per-person life-member/honorary recognitions (the People screen writes the latter), each with the
+    person's name. Nothing inferred from statistics."""
+    with workspace_transaction(_engine(settings), workspace_id) as conn:
+        return [_s(r) for r in honours.list_honorary_members(conn, workspace_id)]
 
 
 @router.post("/honours", status_code=status.HTTP_201_CREATED)

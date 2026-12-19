@@ -25,6 +25,7 @@ from sqlalchemy.engine import Connection
 
 from onestats.core.config import Settings
 from onestats.domain import branding, logos
+from onestats.domain.intl import ratings as intl_ratings
 from onestats.domain.records import honours as honours_mod
 from onestats.domain.records import milestones as milestones_mod
 from onestats.domain.records import records as records_mod
@@ -33,6 +34,7 @@ from onestats.domain.stats import (
     engine,
     integrity,
     partnerships,
+    rankings,
     records_detail,
     streaks,
 )
@@ -62,10 +64,16 @@ def _seasonal_rows(conn: Connection, f: dict[str, Any], **kw: Any) -> list[dict[
 
 
 def _honours_rows(conn: Connection, f: dict[str, Any], **kw: Any) -> list[dict[str, Any]]:
+    # Read from BOTH stores (the dedicated `honour` table AND per-person `person_recognition` entries the
+    # People screen writes), matching the Records "Life Members & honorary recognition" list and the
+    # player profile. Reading `honour` alone showed nothing, because recognitions live in person_recognition.
     out = []
-    for h in honours_mod.list_honours(conn, f["workspace_id"], honour_type=kw.get("honour_type")):
-        out.append({"person_id": str(h["person_id"]) if h.get("person_id") else None, "title": h.get("title"),
-                    "category": h.get("award_category") or (h.get("honour_type") or "").replace("_", " "),
+    for h in honours_mod.list_honorary_members(conn, f["workspace_id"]):
+        category = (h.get("honour_type") or "").replace("_", " ").title() or "—"
+        out.append({"person_id": str(h["person_id"]) if h.get("person_id") else None,
+                    "person_name": h.get("person") or "Unknown",
+                    "title": h.get("title") or "—",     # a specific award title, blank for a bare membership
+                    "category": category,
                     "awarded_season": h.get("awarded_season") or "—"})
     return out
 
@@ -96,7 +104,7 @@ _BOWL_COLS = [_C("rank", "#", "right"), _C("player", "Player"), _C("matches", "M
 _FIELD_COLS = [_C("rank", "#", "right"), _C("player", "Player"), _C("matches", "M", "right"),
                _C("catches", "Ct", "right"), _C("field_catches", "Ct (field)", "right"),
                _C("keeper_catches", "Ct (wk)", "right"), _C("stumpings", "St", "right"),
-               _C("run_outs", "RO", "right"), _C("keeper_dismissals", "WK Dis", "right")]
+               _C("run_out_involvements", "RO", "right"), _C("keeper_dismissals", "WK Dis", "right")]
 _CAPT_COLS = [_C("rank", "#", "right"), _C("player", "Captain"), _C("captained", "M", "right"),
               _C("wins", "W", "right"), _C("losses", "L", "right"), _C("draws", "D", "right"),
               _C("ties", "T", "right"), _C("win_pct", "Win %", "right", 1),
@@ -198,7 +206,8 @@ REPORTS: dict[str, dict[str, Any]] = {
         "fn": lambda conn, f, **kw: records_detail.most_matches_together(conn, f)},
     "partnership_aggregates": {"title": "Top Partnership Aggregates (Pairs)", "columns": [
         _C("rank", "#", "right"), _C("player1_name", "Batter 1"), _C("player2_name", "Batter 2"),
-        _C("total_runs", "Total Runs", "right"), _C("partnerships", "Partnerships", "right")],
+        _C("total_runs", "Total Runs", "right"), _C("partnerships", "Partnerships", "right"),
+        _C("average", "Average", "right", 2)],
         "fn": lambda conn, f, **kw: records_detail.top_partnership_aggregates(conn, f)},
     "longest_serving": {"title": "Longest-Serving Players", "columns": [
         _C("rank", "#", "right"), _C("player", "Player"), _C("seasons", "Seasons", "right"),
@@ -227,6 +236,34 @@ REPORTS: dict[str, dict[str, Any]] = {
         _C("rank", "#", "right"), _C("player", "Player"), _C("wickets", "Wkts", "right"),
         _C("runs", "Runs", "right"), _C("match_date", "Date")],
         "fn": lambda conn, f, **kw: records_detail.best_bowling_in_match(conn, f)},
+    # --- chronological milestone lists (every qualifying innings/match, oldest first) ---
+    "bat_milestone_chrono": {"title": "Batting Milestones (Chronological)", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("score", "Score", "right"),
+        _C("opposition", "Opposition"), _C("ground", "Ground"), _C("season", "Season"), _C("match_date", "Date")],
+        "fn": lambda conn, f, **kw: records_detail.batting_milestones_chronological(
+            conn, f, lo=kw.get("lo", 100), hi=kw.get("hi"), today=bool(kw.get("today")),
+            month=kw.get("month"), day=kw.get("day"))},
+    "bowl_haul_chrono": {"title": "Bowling Hauls (Chronological)", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("figures", "Figures", "right"),
+        _C("opposition", "Opposition"), _C("ground", "Ground"), _C("season", "Season"), _C("match_date", "Date")],
+        "fn": lambda conn, f, **kw: (
+            records_detail.bowling_match_hauls_chronological(conn, f, min_wickets=kw.get("min_wickets", 10))
+            if kw.get("scope") == "match"
+            else records_detail.bowling_innings_hauls_chronological(
+                conn, f, min_wickets=kw.get("min_wickets", 5), today=bool(kw.get("today")),
+                month=kw.get("month"), day=kw.get("day")))},
+    "season_feat_count": {"title": "Best Single-Season Count", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("season", "Season"), _C("count", "Count", "right")],
+        "fn": lambda conn, f, **kw: records_detail.most_feats_in_a_season(conn, f, feat=kw.get("feat", "centuries"))},
+    "century_each_innings": {"title": "A Century in Each Innings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("scores", "Scores", "right"),
+        _C("ground", "Ground"), _C("match_date", "Date")],
+        "fn": lambda conn, f, **kw: records_detail.century_in_each_innings(conn, f)},
+    "pct_of_total": {"title": "Highest % of Team Innings Total", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("score", "Score", "right"),
+        _C("pct", "% of total", "right", 1), _C("total", "Team total", "right"),
+        _C("opposition", "Opposition"), _C("match_date", "Date")],
+        "fn": lambda conn, f, **kw: records_detail.highest_pct_of_innings_total(conn, f)},
     # --- captaincy by season & comparison ---
     "captaincy_season": {"title": "Captaincy by Season", "columns": [
         _C("season", "Season"), _C("player", "Captain"), _C("captained", "M", "right"), _C("wins", "W", "right"),
@@ -238,6 +275,41 @@ REPORTS: dict[str, dict[str, Any]] = {
         _C("player", "Captain"), _C("captained", "M", "right"), _C("wins", "W", "right"),
         _C("losses", "L", "right"), _C("win_pct", "Win %", "right", 1), _C("consecutive_wins", "Streak", "right")],
         "fn": lambda conn, f, **kw: []},  # interactive: see the Captaincy Comparison tool / compare endpoint
+    # --- player rankings (transparent weighted index; points are absolute across any time/team filter) ---
+    "rankings_batting": {"title": "Batting Rankings (Index)", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("points", "Index", "right", 1),
+        _C("matches", "M", "right"), _C("innings", "Inns", "right"), _C("average", "Avg", "right", 2),
+        _C("rpm", "RPM", "right", 2), _C("strike_rate", "SR", "right", 2), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: rankings.player_rankings(conn, f, board="batting", limit=kw.get("limit", 100))},
+    "rankings_bowling": {"title": "Bowling Rankings (Index)", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("points", "Index", "right", 1),
+        _C("matches", "M", "right"), _C("overs", "Overs", "right", 1), _C("wickets", "Wkts", "right"),
+        _C("average", "Avg", "right", 2), _C("economy", "Econ", "right", 2), _C("wpm", "WPM", "right", 2),
+        _C("strike_rate", "SR", "right", 2), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: rankings.player_rankings(conn, f, board="bowling", limit=kw.get("limit", 100))},
+    "rankings_allrounder": {"title": "Allrounder Rankings (Index)", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("points", "Index", "right", 1),
+        _C("batting_points", "Bat", "right", 1), _C("bowling_points", "Bowl", "right", 1),
+        _C("matches", "M", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: rankings.player_rankings(conn, f, board="allrounder", limit=kw.get("limit", 100))},
+    # --- international player ratings (ICC-style: context-adjusted, qualification-gated mean, 0–1000) ---
+    # Format is pinned by the catalogue entry's params; windowing (season/date/team) flows via filters.
+    "intl_ratings_batting": {"title": "International Batting Ratings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("rating", "Rating", "right"),
+        _C("performances", "Perf", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: intl_ratings.board(
+            conn, {**f, "format": kw["format"]}, discipline="batting", limit=kw.get("limit", 100))},
+    "intl_ratings_bowling": {"title": "International Bowling Ratings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("rating", "Rating", "right"),
+        _C("performances", "Perf", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: intl_ratings.board(
+            conn, {**f, "format": kw["format"]}, discipline="bowling", limit=kw.get("limit", 100))},
+    "intl_ratings_allrounder": {"title": "International Allrounder Ratings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("rating", "Rating", "right"),
+        _C("batting_rating", "Bat", "right"), _C("bowling_rating", "Bowl", "right"),
+        _C("performances", "Perf", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: intl_ratings.board(
+            conn, {**f, "format": kw["format"]}, discipline="allrounder", limit=kw.get("limit", 100))},
 }
 
 
@@ -260,9 +332,14 @@ class CatEntry:
     pdf: bool = True
 
 
-# Standard filter sets (names only — the engine applies them).
-_SCOPE = ("season", "grade", "competition", "team", "date_range", "format", "venue", "split")
-_SCOPE_NO_VENUE = ("season", "grade", "competition", "team", "date_range", "split")
+# Standard filter sets (names only — the engine applies them). "organisation" scopes to one club: the
+# shared engine filter restricts contributions to that club's teams, so every standard-scope report
+# honours it (the report screen offers a Club selector for these).
+_SCOPE = ("organisation", "season", "grade", "competition", "team", "date_range", "format", "venue", "split")
+_SCOPE_NO_VENUE = ("organisation", "season", "grade", "competition", "team", "date_range", "split")
+# Rankings: time (season/year + date range) and team, plus club, grade/competition and format (format
+# selects the benchmark family). No home/away or classification split — the index is a career-shape score.
+_RANK_SCOPE = ("organisation", "season", "grade", "competition", "team", "date_range", "format")
 _QUAL_BAT = "Average/strike-rate reports qualify players by a minimum run threshold; others are kept but flagged unqualified."
 _QUAL_BOWL = "Average/economy/strike-rate reports qualify players by a minimum wicket threshold; others are kept but flagged."
 _KNOWN_MIN = "Totals from scorecards with unknown balls/runs are a known-minimum; unknown is never treated as zero."
@@ -315,6 +392,32 @@ CATALOGUE: list[CatEntry] = [
              "scores_range", {"lo": 90, "hi": 99}, ("season", "grade", "competition", "split")),
     CatEntry("bat_most_40s", "Most Scores in the 40s", "Batting", "Innings scored between 40 and 49 (distinct from 50s).",
              "scores_range", {"lo": 40, "hi": 49}, ("season", "grade", "competition", "split")),
+    CatEntry("bat_centuries_chrono", "Centuries Scored In Chronological Order", "Batting",
+             "Every century (100 and over), listed oldest first, with the opposition, ground and season.",
+             "bat_milestone_chrono", {"lo": 100}, ("organisation", "season", "grade", "competition")),
+    CatEntry("bat_fifties_chrono", "Half Centuries Scored In Chronological Order", "Batting",
+             "Every half-century (50–99), listed oldest first, with the opposition, ground and season.",
+             "bat_milestone_chrono", {"lo": 50, "hi": 99}, ("organisation", "season", "grade", "competition")),
+    CatEntry("bat_on_this_day", "On This Day — Fifties & Hundreds", "Batting",
+             "Scores of 50 or more made on today's date in past seasons (most recent first).",
+             "bat_milestone_chrono", {"lo": 50, "today": True}, ("organisation", "grade", "competition")),
+    CatEntry("bat_centuries_in_season", "Most Centuries in a Season", "Batting",
+             "Each batter's best single-season century count (seasons are never combined).",
+             "season_feat_count", {"feat": "centuries"}, ("grade", "competition")),
+    CatEntry("bat_fifties_in_season", "Most Half-Centuries in a Season", "Batting",
+             "Each batter's best single-season count of fifties (50–99).",
+             "season_feat_count", {"feat": "fifties"}, ("grade", "competition")),
+    CatEntry("bat_ducks_in_season", "Most Ducks in a Season", "Batting",
+             "Each batter's worst single-season duck count (out for nought).",
+             "season_feat_count", {"feat": "ducks"}, ("grade", "competition")),
+    CatEntry("bat_century_each_innings", "A Century in Each Innings", "Batting",
+             "Matches where a batter made a hundred in both innings of the same game.",
+             "century_each_innings", {}, ("organisation", "season", "grade", "competition")),
+    CatEntry("bat_pct_of_total", "Highest % of Team Innings Total", "Batting",
+             "The biggest share a single innings took of its team's recorded total.",
+             "pct_of_total", {}, ("organisation", "season", "grade", "competition"),
+             limitations="Counts only innings with a trustworthy total (an official total or a near-complete "
+                         "card of 7+ recorded batters) of at least 40 runs — so a partial scorecard never reads as 100%."),
     # ---- Bowling ----
     CatEntry("bowl_most_wickets", "Most Wickets", "Bowling", "Leading wicket takers.",
              "bowling", {"order_by": "wickets"}, _SCOPE, limitations=_KNOWN_MIN),
@@ -333,6 +436,16 @@ CATALOGUE: list[CatEntry] = [
              qualification=_QUAL_BOWL, rerank=("strike_rate", "asc")),
     CatEntry("bowl_most_five_fors", "Most Five-Wicket Innings", "Bowling", "Most five-wicket innings.",
              "bowling", {"order_by": "five_wkt_innings"}, _SCOPE),
+    CatEntry("bowl_5wi_chrono", "5 Wickets in an Innings In Chronological Order", "Bowling",
+             "Every five-wicket innings haul, listed oldest first, with the opposition, ground and season.",
+             "bowl_haul_chrono", {"scope": "innings", "min_wickets": 5}, ("organisation", "season", "grade", "competition")),
+    CatEntry("bowl_10wm_chrono", "10 Wickets in a Match In Chronological Order", "Bowling",
+             "Every ten-wicket match haul, listed oldest first, with the opposition, ground and season.",
+             "bowl_haul_chrono", {"scope": "match", "min_wickets": 10}, ("organisation", "season", "grade", "competition")),
+    CatEntry("bowl_on_this_day", "On This Day — Five-Wicket Hauls", "Bowling",
+             "Five-wicket innings hauls taken on today's date in past seasons (most recent first).",
+             "bowl_haul_chrono", {"scope": "innings", "min_wickets": 5, "today": True},
+             ("organisation", "grade", "competition")),
     CatEntry("bowl_best_match", "Best Bowling in a Match", "Bowling",
              "Best bowling figures in a match — most wickets, then fewest runs conceded (runs tie-break).",
              "best_bowling_match", {}, ("season", "grade", "competition", "split"),
@@ -353,11 +466,14 @@ CATALOGUE: list[CatEntry] = [
     # ---- Fielding ----
     CatEntry("field_most_catches", "Most Catches (all)", "Fielding", "Most catches, including keeper catches.",
              "fielding", {"order_by": "catches"}, _SCOPE_NO_VENUE),
+    CatEntry("field_catches_in_season", "Most Catches in a Season", "Fielding",
+             "Each fielder's best single-season catch count (seasons are never combined).",
+             "season_feat_count", {"feat": "catches"}, ("grade", "competition")),
     CatEntry("field_most_outfield", "Most Outfield Catches", "Fielding", "Most catches taken in the field (non-keeper).",
              "fielding", {"order_by": "field_catches"}, _SCOPE_NO_VENUE),
     CatEntry("field_most_run_outs", "Most Run Outs", "Fielding", "Most run-out involvements credited.",
-             "fielding", {"order_by": "run_outs"}, _SCOPE_NO_VENUE,
-             limitations="One fielder is credited per run out; shared involvements are not separately recorded."),
+             "fielding", {"order_by": "run_out_involvements"}, _SCOPE_NO_VENUE,
+             limitations="Counts run-out involvements (direct run outs + recorded assists), matching the player profile."),
     CatEntry("field_bowler_combos", "Top Fielder–Bowler Combinations", "Fielding",
              "Most dismissals crediting a specific fielder and bowler together (catches/stumpings).",
              "fielder_bowler", {}, ("season", "grade", "competition", "split"),
@@ -463,6 +579,27 @@ CATALOGUE: list[CatEntry] = [
     CatEntry("part_aggregates", "Top Partnership Aggregates (Pairs)", "Partnerships",
              "Σ partnership runs for an unordered batting pair across matches (no double counting).",
              "partnership_aggregates", {}, ("season", "grade", "competition")),
+    # ---- Rankings (transparent weighted index) ----
+    CatEntry("rank_batting", "Batting Rankings (Index)", "Rankings",
+             "Weighted batting index (average, runs/match, strike rate, milestones) scored against fixed "
+             "benchmarks, so points are absolute and comparable across any time/team filter.",
+             "rankings_batting", {}, _RANK_SCOPE,
+             limitations="Index points are absolute (fixed, format-aware benchmarks); the volume term is a "
+                         "per-match rate. Qualify: ≥5 innings or ≥30% of the team's matches in the window "
+                         "(whichever is smaller). Sub-threshold players show as unranked, not hidden."),
+    CatEntry("rank_bowling", "Bowling Rankings (Index)", "Rankings",
+             "Weighted bowling index (average, wickets/match, economy, strike rate) scored against fixed "
+             "benchmarks, so points are absolute and comparable across any time/team filter.",
+             "rankings_bowling", {}, _RANK_SCOPE,
+             limitations="Index points are absolute (fixed, format-aware benchmarks); the volume term is a "
+                         "per-match rate. Qualify: ≥20 overs in the window. Sub-threshold players show as "
+                         "unranked, not hidden."),
+    CatEntry("rank_allrounder", "Allrounder Rankings (Index)", "Rankings",
+             "Allrounder index = batting index × bowling index ÷ 100 (stays 0–100). Must qualify for both "
+             "disciplines; points are absolute and comparable across any time/team filter.",
+             "rankings_allrounder", {}, _RANK_SCOPE,
+             limitations="Candidates must have batted and bowled in scope and qualify for both boards; "
+                         "others show as unranked."),
     # ---- Seasons ----
     CatEntry("seasonal_leaders", "Seasonal Leaders", "Seasons",
              "Leading run scorer and wicket taker for each season (seasons never combined).",
@@ -505,13 +642,26 @@ CATALOGUE: list[CatEntry] = [
     CatEntry("integrity_recon", "Data Integrity — Reconciliation", "Data Integrity & Audit",
              "Innings where recorded wickets do not match the dismissals on the scorecard (not auto-corrected).",
              "integrity", {}, (), csv=True),
+    # ---- International Ratings (ICC-style; International workspace) ----
+    # Three boards per format. The rating is the qualification-gated MEAN of a player's context-adjusted
+    # per-performance scores over the selected window (career by default; narrow with season/date/team).
+] + [
+    CatEntry(f"intl_ratings_{fmt}_{disc}", f"{flabel} {dlabel} Ratings", "International Ratings",
+             f"ICC-style {fmt.upper()} {disc} ratings (0–1000): context-adjusted (opposition, pitch, "
+             f"result), qualification-gated mean over the window. Career by default.",
+             f"intl_ratings_{disc}", {"format": fmt}, ("season", "date_range", "team"),
+             qualification="Below the per-format floor a player is shown provisional and damped.",
+             limitations="Reflects APPROVED scorecards only, so it is sparse until international drafts "
+                         "are verified; context factors fall back to neutral where inputs are missing.")
+    for fmt, flabel in (("test", "Test"), ("odi", "ODI"), ("t20i", "T20I"))
+    for disc, dlabel in (("batting", "Batting"), ("bowling", "Bowling"), ("allrounder", "Allrounder"))
 ]
 
 CAT_BY_ID = {e.id: e for e in CATALOGUE}
-CATEGORY_ORDER = ["Batting", "Bowling", "Fielding", "Wicketkeeping", "Captaincy", "Partnerships",
-                  "Player Participation", "Teams", "Matches", "Competitions & Ladders", "Seasons",
-                  "Finals & Grand Finals", "Historical Records", "Awards & Achievements",
-                  "Data Integrity & Audit", "Custom Reports"]
+CATEGORY_ORDER = ["Batting", "Bowling", "Partnerships", "Rankings", "International Ratings", "Fielding",
+                  "Wicketkeeping", "Captaincy", "Player Participation", "Teams", "Matches",
+                  "Competitions & Ladders", "Seasons", "Finals & Grand Finals", "Historical Records",
+                  "Awards & Achievements", "Data Integrity & Audit", "Custom Reports"]
 
 
 def catalogue_metadata() -> dict[str, Any]:
@@ -527,6 +677,18 @@ def catalogue_metadata() -> dict[str, Any]:
 
 
 # --- resolution + enrichment ----------------------------------------------------------------------
+
+def report_supports_season(report: str) -> bool:
+    """Whether a season-by-season calculation is meaningful for this report. A catalogue entry declares
+    its scopes, so season support is 'season' in its filters; a base report type (no catalogue entry)
+    is scoped by the engine, which honours a season_label filter, so season support is assumed. An
+    unknown report supports nothing."""
+    try:
+        _, entry, _, _ = _resolve(report)
+    except ValueError:
+        return False
+    return ("season" in entry.filters) if entry else True
+
 
 def _resolve(report: str) -> tuple[str, CatEntry | None, str, list[Column]]:
     """Return (base_type, entry_or_None, title, columns) for a catalogue id or a base type key."""

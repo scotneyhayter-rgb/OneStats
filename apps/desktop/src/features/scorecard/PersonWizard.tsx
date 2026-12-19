@@ -21,6 +21,7 @@ import { Input, Textarea } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
 import { ErrorState } from "../../components/states/States";
 import { api, ApiError, type Organisation, type Person } from "../../lib/api";
+import { useWorkspace } from "../../lib/workspace-context";
 import { Field } from "../manage/_shared";
 
 // person-level roles (match-specific captain/keeper are recorded on the match, not here)
@@ -47,6 +48,20 @@ export function PersonWizard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // International workspaces affiliate people to a national side (a `intl_team` organisation), not a
+  // club — so the affiliation field shows countries and is labelled accordingly.
+  const { current } = useWorkspace();
+  const isIntl = current?.type === "international";
+  const orgKind = isIntl ? "intl_team" : "club";
+  const affLabel = isIntl ? "Country / National team" : "Club affiliation(s)";
+  const affHint = isIntl
+    ? "Optional. Links the person to a national side (recorded as an affiliation, not match participation). Leave empty if unknown."
+    : "Optional. Links the person to clubs (recorded as affiliations, not match participation). Leave empty if unknown.";
+  const filterPlaceholder = isIntl ? "Filter countries…" : "Filter clubs…";
+  const filterAria = isIntl ? "Filter countries" : "Filter clubs";
+  const emptyText = isIntl ? "No national teams yet." : "No clubs yet.";
+  const orgFallback = isIntl ? "team" : "club";
+
   // club affiliations (optional) — writes to the existing person_affiliation model, not a new one
   const [clubs, setClubs] = useState<Organisation[]>([]);
   const [clubFilter, setClubFilter] = useState("");
@@ -67,14 +82,15 @@ export function PersonWizard({
     return () => clearTimeout(t);
   }, [name, workspaceId]);
 
-  // load selectable clubs once (organisations of kind "club")
+  // load selectable organisations once — clubs AND associations, so a person can be affiliated to either
+  // (a club-only list hid the association orgs the user also affiliates people to).
   useEffect(() => {
     let live = true;
-    api.listOrganisations(workspaceId, { kind: "club" })
-      .then((o) => { if (live) setClubs(o); })
+    api.listOrganisations(workspaceId)
+      .then((o) => { if (live) setClubs(o.filter((c) => c.kind === orgKind || c.kind === "association")); })
       .catch(() => { /* non-fatal: affiliations are optional */ });
     return () => { live = false; };
-  }, [workspaceId]);
+  }, [workspaceId, orgKind]);
 
   const toggleRole = (r: string) =>
     setRoles((cur) => (cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r]));
@@ -185,7 +201,7 @@ export function PersonWizard({
           </div>
         </Field>
 
-        <Field label="Club affiliation(s)" hint="Optional. Links the person to clubs (recorded as affiliations, not match participation). Leave empty if unknown.">
+        <Field label={affLabel} hint={affHint}>
           <div className="flex flex-col gap-2">
             {selectedClubs.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -193,8 +209,8 @@ export function PersonWizard({
                   const c = clubs.find((x) => x.id === id);
                   return (
                     <span key={id} className="inline-flex items-center gap-1 rounded-full bg-brand/15 px-2.5 py-1 text-xs text-brand">
-                      <Building2 className="h-3 w-3" aria-hidden /> {c?.name ?? "club"}
-                      <button type="button" aria-label={`Remove ${c?.name ?? "club"}`} onClick={() => toggleClub(id)} className="hover:opacity-70">
+                      <Building2 className="h-3 w-3" aria-hidden /> {c?.name ?? orgFallback}
+                      <button type="button" aria-label={`Remove ${c?.name ?? orgFallback}`} onClick={() => toggleClub(id)} className="hover:opacity-70">
                         <X className="h-3 w-3" aria-hidden />
                       </button>
                     </span>
@@ -202,9 +218,9 @@ export function PersonWizard({
                 })}
               </div>
             )}
-            <Input value={clubFilter} onChange={(e) => setClubFilter(e.target.value)} placeholder="Filter clubs…" aria-label="Filter clubs" />
+            <Input value={clubFilter} onChange={(e) => setClubFilter(e.target.value)} placeholder={filterPlaceholder} aria-label={filterAria} />
             <ul className="flex max-h-36 flex-col gap-0.5 overflow-auto rounded-[var(--radius-app)] border border-border p-1">
-              {clubs.length === 0 && <li className="px-2 py-1.5 text-xs text-muted-foreground">No clubs yet.</li>}
+              {clubs.length === 0 && <li className="px-2 py-1.5 text-xs text-muted-foreground">{emptyText}</li>}
               {clubs
                 .filter((c) => !selectedClubs.includes(c.id) && c.name.toLowerCase().includes(clubFilter.trim().toLowerCase()))
                 .slice(0, 50)
@@ -214,6 +230,7 @@ export function PersonWizard({
                       className="flex w-full items-center gap-2 rounded-[var(--radius-app)] px-2 py-1.5 text-left text-sm hover:bg-muted">
                       <Building2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="truncate">{c.name}</span>
+                      {c.kind === "association" && <Badge variant="muted">association</Badge>}
                       {c.is_historical && <Badge variant="muted">historical</Badge>}
                     </button>
                   </li>
