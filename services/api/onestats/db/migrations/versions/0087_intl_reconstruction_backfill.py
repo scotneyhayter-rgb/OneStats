@@ -8,8 +8,8 @@ re-crawls a page. Honest counts only; it never claims the web is a complete sour
 
 Workspace-scoped with FORCE RLS; additive only.
 
-Revision ID: 0072_intl_reconstruction_backfill
-Revises: 0071_cricsheet_backfill
+Revision ID: 0087_intl_reconstruction_backfill
+Revises: 0086_intl_rating_performance
 """
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0072_intl_reconstruction_backfill"
-down_revision = "0071_cricsheet_backfill"
+revision = "0087_intl_reconstruction_backfill"
+down_revision = "0086_intl_rating_performance"
 branch_labels = None
 depends_on = None
 
