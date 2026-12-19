@@ -25,6 +25,7 @@ from sqlalchemy.engine import Connection
 
 from onestats.core.config import Settings
 from onestats.domain import branding, logos
+from onestats.domain.intl import ratings as intl_ratings
 from onestats.domain.records import honours as honours_mod
 from onestats.domain.records import milestones as milestones_mod
 from onestats.domain.records import records as records_mod
@@ -291,6 +292,24 @@ REPORTS: dict[str, dict[str, Any]] = {
         _C("batting_points", "Bat", "right", 1), _C("bowling_points", "Bowl", "right", 1),
         _C("matches", "M", "right"), _C("status", "Status")],
         "fn": lambda conn, f, **kw: rankings.player_rankings(conn, f, board="allrounder", limit=kw.get("limit", 100))},
+    # --- international player ratings (ICC-style: context-adjusted, qualification-gated mean, 0–1000) ---
+    # Format is pinned by the catalogue entry's params; windowing (season/date/team) flows via filters.
+    "intl_ratings_batting": {"title": "International Batting Ratings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("rating", "Rating", "right"),
+        _C("performances", "Perf", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: intl_ratings.board(
+            conn, {**f, "format": kw["format"]}, discipline="batting", limit=kw.get("limit", 100))},
+    "intl_ratings_bowling": {"title": "International Bowling Ratings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("rating", "Rating", "right"),
+        _C("performances", "Perf", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: intl_ratings.board(
+            conn, {**f, "format": kw["format"]}, discipline="bowling", limit=kw.get("limit", 100))},
+    "intl_ratings_allrounder": {"title": "International Allrounder Ratings", "columns": [
+        _C("rank", "#", "right"), _C("player", "Player"), _C("rating", "Rating", "right"),
+        _C("batting_rating", "Bat", "right"), _C("bowling_rating", "Bowl", "right"),
+        _C("performances", "Perf", "right"), _C("status", "Status")],
+        "fn": lambda conn, f, **kw: intl_ratings.board(
+            conn, {**f, "format": kw["format"]}, discipline="allrounder", limit=kw.get("limit", 100))},
 }
 
 
@@ -623,13 +642,26 @@ CATALOGUE: list[CatEntry] = [
     CatEntry("integrity_recon", "Data Integrity — Reconciliation", "Data Integrity & Audit",
              "Innings where recorded wickets do not match the dismissals on the scorecard (not auto-corrected).",
              "integrity", {}, (), csv=True),
+    # ---- International Ratings (ICC-style; International workspace) ----
+    # Three boards per format. The rating is the qualification-gated MEAN of a player's context-adjusted
+    # per-performance scores over the selected window (career by default; narrow with season/date/team).
+] + [
+    CatEntry(f"intl_ratings_{fmt}_{disc}", f"{flabel} {dlabel} Ratings", "International Ratings",
+             f"ICC-style {fmt.upper()} {disc} ratings (0–1000): context-adjusted (opposition, pitch, "
+             f"result), qualification-gated mean over the window. Career by default.",
+             f"intl_ratings_{disc}", {"format": fmt}, ("season", "date_range", "team"),
+             qualification="Below the per-format floor a player is shown provisional and damped.",
+             limitations="Reflects APPROVED scorecards only, so it is sparse until international drafts "
+                         "are verified; context factors fall back to neutral where inputs are missing.")
+    for fmt, flabel in (("test", "Test"), ("odi", "ODI"), ("t20i", "T20I"))
+    for disc, dlabel in (("batting", "Batting"), ("bowling", "Bowling"), ("allrounder", "Allrounder"))
 ]
 
 CAT_BY_ID = {e.id: e for e in CATALOGUE}
-CATEGORY_ORDER = ["Batting", "Bowling", "Partnerships", "Rankings", "Fielding", "Wicketkeeping",
-                  "Captaincy", "Player Participation", "Teams", "Matches", "Competitions & Ladders",
-                  "Seasons", "Finals & Grand Finals", "Historical Records", "Awards & Achievements",
-                  "Data Integrity & Audit", "Custom Reports"]
+CATEGORY_ORDER = ["Batting", "Bowling", "Partnerships", "Rankings", "International Ratings", "Fielding",
+                  "Wicketkeeping", "Captaincy", "Player Participation", "Teams", "Matches",
+                  "Competitions & Ladders", "Seasons", "Finals & Grand Finals", "Historical Records",
+                  "Awards & Achievements", "Data Integrity & Audit", "Custom Reports"]
 
 
 def catalogue_metadata() -> dict[str, Any]:

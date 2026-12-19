@@ -509,9 +509,15 @@ def backfill(conn: Connection, workspace_id: UUID, actor: str) -> dict[str, Any]
     total = 0
     for mid in ids:
         total += recompute_match(conn, workspace_id, actor, mid)["contributions"]
+    # International player ratings derive from the freshly-rebuilt ledger (opposition strength spans
+    # matches), so recompute them once here from the same transaction — atomic with the ledger, a no-op
+    # for a club workspace. Lazy import avoids a domain import cycle.
+    from onestats.domain.intl import ratings as _intl_ratings
+    ratings_rows = (_intl_ratings.maybe_recompute(conn, workspace_id, actor) or {}).get("total", 0)
     audit.write_audit(conn, workspace_id, actor, "stats.backfill", entity="workspace",
-                      entity_id=str(workspace_id), after={"matches": len(ids), "contributions": total})
-    return {"matches": len(ids), "contributions": total}
+                      entity_id=str(workspace_id),
+                      after={"matches": len(ids), "contributions": total, "rating_rows": ratings_rows})
+    return {"matches": len(ids), "contributions": total, "rating_rows": ratings_rows}
 
 
 def official_player_batting(conn: Connection, workspace_id: UUID, person_id: UUID) -> dict[str, Any]:
