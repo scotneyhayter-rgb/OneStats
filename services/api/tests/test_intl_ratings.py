@@ -153,12 +153,13 @@ def conn():
     from sqlalchemy import create_engine, text
     eng = create_engine(settings.database_url, future=True)
     with eng.connect() as c:
+        trans = c.begin()   # begin BEFORE any execute, else autobegin makes this raise
         # The DB tests need migration 0086. When the connected DB is behind (e.g. a dev DB not yet at
         # head) the table is absent — skip rather than fail; CI runs at head and exercises these.
         if c.execute(text("SELECT to_regclass('public.intl_rating_performance')")).scalar() is None:
+            trans.rollback()
             eng.dispose()
             pytest.skip("intl_rating_performance not present (database below migration 0086)")
-        trans = c.begin()
         try:
             yield c
         finally:
