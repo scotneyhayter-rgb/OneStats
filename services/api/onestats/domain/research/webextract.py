@@ -157,6 +157,187 @@ def html_to_text(html: str) -> tuple[str | None, str]:
     return title, text
 
 
+# --- structured cricket-table / match-box extraction (shared by the intl index builder & scorecard
+#     extractor) -------------------------------------------------------------------------------------
+#
+# Wikipedia renders each international from a ``{{Test match}}`` / ``{{Limited Overs International}}``
+# template as an hCalendarEvent/hCard microformat table (class ``vevent``): the two sides carry
+# ``.fn``/``.org`` names, ``.summary`` is "A v B", ``.location`` the ground, and the innings lines hold
+# the scores. We read those microformats as *observations* — provisional evidence for a human to review,
+# never asserted as verified fact, and "unknown" is left absent (never coerced to zero).
+
+# An ESPNcricinfo / CricketArchive scorecard id embedded in a match box. We NEVER fetch these hosts
+# (bot-blocked / proprietary — see onestats.domain.intl.sources); the id is kept only as a stable
+# cross-reference so a human benchmark lookup, or a later source agreeing on the same id, reconciles to
+# the same match. Storing an identifier is not retrieval.
+_ESPNCRICINFO_ID_RE = re.compile(r"espncricinfo\.com/.*?/(\d{5,})(?:\.html)?", re.IGNORECASE)
+_CRICKETARCHIVE_ID_RE = re.compile(r"cricketarchive\.com/.*?/(\d{3,})\.html", re.IGNORECASE)
+_TEAM_LINK_RE = re.compile(r"/wiki/[^\"']*?cricket[_ ]team", re.IGNORECASE)
+_VENUE_LABELS = ("venue", "ground")
+
+
+@dataclass(slots=True)
+class MatchBox:
+    """One match as OBSERVED from a Wikipedia match-box table. Every field is optional; a value is set
+    only when the box states it, and absence means unknown (not zero / not a guess)."""
+    summary: str | None = None              # ".summary", e.g. "Australia v England"
+    teams: list[str] = field(default_factory=list)       # provisional side names (<= 2 expected)
+    team_links: list[str] = field(default_factory=list)  # wiki hrefs for the sides (identity hints)
+    dates: list[str] = field(default_factory=list)       # date-like strings observed in the box
+    venue: str | None = None
+    result: dict[str, Any] | None = None
+    innings_lines: list[str] = field(default_factory=list)  # score-bearing lines (partial scorecard)
+    external_refs: dict[str, str] = field(default_factory=dict)  # {"espncricinfo": id} — stored, never fetched
+    person_links: dict[str, str] = field(default_factory=dict)   # normalised player name -> wiki article title
+    raw_text: str = ""
+
+
+def _soup(html: str):
+    """Parse HTML with lxml, falling back to the builtin parser; None if BeautifulSoup is unavailable."""
+    try:
+        from bs4 import BeautifulSoup
+    except Exception:  # noqa: BLE001 - no parser available: caller degrades gracefully
+        return None
+    try:
+        return BeautifulSoup(html, "lxml")
+    except Exception:  # noqa: BLE001 - malformed markup: forgiving builtin parser
+        return BeautifulSoup(html, "html.parser")
+
+
+def _clean_team_name(name: str) -> str:
+    """Trim a Wikipedia side label to its provisional team name. We only strip boilerplate suffixes; we
+    do NOT map to a canonical identity here (that is identity resolution's job, with review)."""
+    n = re.sub(r"\s+", " ", (name or "")).strip()
+    n = re.sub(r"\s+(national cricket team|cricket team)$", "", n, flags=re.IGNORECASE).strip()
+    return n
+
+
+def _teams_from_box(table) -> tuple[list[str], list[str]]:
+    """The two sides from a match box: prefer the hCard ``.fn``/``.org`` microformat, fall back to the
+    ``.summary`` "A v B" split, then to ``*cricket team`` wiki links. Returns (names, hrefs)."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for span in table.select(".fn.org, .org, .fn"):
+        t = _clean_team_name(span.get_text(" ", strip=True))
+        if 2 <= len(t) <= 40 and t.lower() not in seen:
+            seen.add(t.lower())
+            names.append(t)
+        if len(names) >= 2:
+            break
+    summary_el = table.select_one(".summary")
+    if len(names) < 2 and summary_el:
+        parts = re.split(r"\s+v\.?\s+|\s+vs\.?\s+", summary_el.get_text(" ", strip=True))
+        for p in parts:
+            t = _clean_team_name(p)
+            if 2 <= len(t) <= 40 and t.lower() not in seen:
+                seen.add(t.lower())
+                names.append(t)
+    links: list[str] = []
+    for a in table.find_all("a", href=True):
+        if _TEAM_LINK_RE.search(a["href"]) and a["href"] not in links:
+            links.append(a["href"])
+    if len(names) < 2 and links:
+        for a in table.find_all("a", href=True):
+            if _TEAM_LINK_RE.search(a["href"]):
+                t = _clean_team_name(a.get("title") or a.get_text(" ", strip=True))
+                if 2 <= len(t) <= 40 and t.lower() not in seen:
+                    seen.add(t.lower())
+                    names.append(t)
+            if len(names) >= 2:
+                break
+    return names[:2], links[:2]
+
+
+def _venue_from_box(table) -> str | None:
+    loc = table.select_one(".location")
+    if loc:
+        v = re.sub(r"\s+", " ", loc.get_text(" ", strip=True)).strip()
+        if v:
+            return v[:120]
+    # fall back to a "Venue:"/"Ground:" labelled line in the box text
+    for line in table.get_text("\n", strip=True).splitlines():
+        low = line.lower()
+        for lbl in _VENUE_LABELS:
+            if low.startswith(lbl):
+                v = line.split(":", 1)[-1].strip() if ":" in line else line[len(lbl):].strip()
+                if v:
+                    return v[:120]
+    return None
+
+
+# wiki links in a box that are NOT players (teams, grounds, dismissal glossary, etc.)
+_NON_PERSON_LINK_RE = re.compile(
+    r"cricket[_ ]team|/wiki/(Retired_hurt|Leg_before_wicket|Caught|Bowled_|Stumped|Run_out|"
+    r"Cricket_|Test_cricket|One_Day_International|Twenty20)", re.IGNORECASE)
+
+
+def _person_links_from_box(table) -> dict[str, str]:
+    """Map each linked PLAYER name in the box to its Wikipedia article title (a stable per-person
+    reference for identity resolution). Team/ground/glossary links are excluded. We only record the link
+    a human can verify — never assert it is a given person."""
+    out: dict[str, str] = {}
+    for a in table.find_all("a", href=True):
+        href = a["href"]
+        if not href.startswith("/wiki/") or _NON_PERSON_LINK_RE.search(href):
+            continue
+        title = (a.get("title") or a.get_text(" ", strip=True)).strip()
+        name = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+        if title and name and len(name) >= 3 and any(c.isalpha() for c in name):
+            out.setdefault(name.lower(), title)
+    return out
+
+
+def _external_refs_from_box(table) -> dict[str, str]:
+    refs: dict[str, str] = {}
+    for a in table.find_all("a", href=True):
+        href = a["href"]
+        m = _ESPNCRICINFO_ID_RE.search(href)
+        if m and "espncricinfo" not in refs:
+            refs["espncricinfo"] = m.group(1)
+        m2 = _CRICKETARCHIVE_ID_RE.search(href)
+        if m2 and "cricketarchive" not in refs:
+            refs["cricketarchive"] = m2.group(1)
+    return refs
+
+
+def parse_match_boxes(html: str) -> list[MatchBox]:
+    """Extract the match-box observations from a Wikipedia article's rendered HTML. Returns one
+    :class:`MatchBox` per ``vevent`` match table (the series-summary infobox is skipped — it describes
+    the series, not an individual match). Degrades to an empty list if no HTML parser is available."""
+    soup = _soup(html)
+    if soup is None:
+        return []
+    out: list[MatchBox] = []
+    for table in soup.find_all("table"):
+        classes = table.get("class") or []
+        if "vevent" not in classes or "infobox" in classes:
+            continue  # only per-match vevent boxes; the infobox vevent is the series summary
+        names, links = _teams_from_box(table)
+        if len(names) < 2:
+            continue  # a match box without two identifiable sides is not a usable match observation
+        raw = _normalise_lines(table.get_text("\n"))
+        dates = _DATE_RE.findall(raw)
+        dates = [d if isinstance(d, str) else next((g for g in d if g), "") for d in dates]
+        dates = [d.strip() for d in dates if d and d.strip()]
+        innings_lines = [ln for ln in raw.splitlines() if _SCORE_RE.search(ln)]
+        result = parse_result(raw)
+        # when the box says a side WON, record which side (matched against the two names); the margin
+        # came from parse_result. We only set a winner we can read directly — never inferred.
+        if result and result.get("outcome") == "win":
+            for nm in names:
+                if re.search(rf"\b{re.escape(nm)}\b\s+won\b", raw, re.IGNORECASE):
+                    result = {**result, "winner": nm}
+                    break
+        out.append(MatchBox(
+            summary=(table.select_one(".summary").get_text(" ", strip=True)
+                     if table.select_one(".summary") else None),
+            teams=names, team_links=links, dates=dates[:6] or [],
+            venue=_venue_from_box(table), result=result,
+            innings_lines=innings_lines[:40], external_refs=_external_refs_from_box(table),
+            person_links=_person_links_from_box(table), raw_text=raw[:4000]))
+    return out
+
+
 def _classify(text_lower: str, scorecard_lines: list[str]) -> str:
     if len(scorecard_lines) >= 4:
         return KIND_SCORECARD
