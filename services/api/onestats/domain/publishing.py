@@ -27,7 +27,13 @@ from sqlalchemy.engine import Connection
 
 from onestats.core.config import Settings
 from onestats.domain import audit, branding, logos, photos, profiles
+from onestats.domain.csw.guard import (
+    NEVER_PUBLISH_SOURCES,
+    is_never_publish_match,
+    person_has_never_publish_data,
+)
 from onestats.domain.records import player_analysis, player_profile
+from onestats.domain.stats import engine as stats_engine
 from onestats.reports import catalogue
 
 _COLS = ("id, workspace_id, kind, report_id, person_id, title, filters, slug, status, stale, "
@@ -1180,7 +1186,10 @@ def _render_scorecard_page(view: dict[str, Any], brand: dict[str, Any] | None = 
 
 def render_scorecard_html(conn: Connection, workspace_id: UUID, match_id: UUID) -> str:
     """Public entry point: assemble a match's read-only scorecard and render the printable page, branded
-    with the workspace's colours and name."""
+    with the workspace's colours and name. Licensed, non-publishable sources (e.g. CSW) are refused —
+    their scorecards are for in-app use only and must never be published."""
+    if is_never_publish_match(conn, workspace_id, match_id):
+        raise ValueError("source_not_publishable")
     from onestats.domain.records import scorecard as _scorecard
     view = _scorecard.scorecard_view(conn, workspace_id, match_id)
     return _render_scorecard_page(view, _branding(conn, workspace_id))
@@ -1241,10 +1250,14 @@ def _render_report_page(snap: dict[str, Any], title: str, public_base: str, slug
 
 def _snapshot(conn: Connection, settings: Settings, workspace_id: UUID, row: dict[str, Any]) -> dict[str, Any]:
     brand = _branding(conn, workspace_id)
-    if row["kind"] == "report":
-        snap = _report_snapshot(conn, workspace_id, row["report_id"], row.get("filters") or {}, brand, settings)
-    else:
-        snap = _profile_snapshot(conn, workspace_id, row["person_id"], brand, row.get("filters"), settings)
+    # Guard: a public snapshot must never aggregate licensed, non-publishable sources (e.g. CSW). The
+    # stats engine excludes them for the duration of snapshot generation; in-app statistics (computed
+    # outside this scope) are unaffected.
+    with stats_engine.exclude_sources_from_public(NEVER_PUBLISH_SOURCES):
+        if row["kind"] == "report":
+            snap = _report_snapshot(conn, workspace_id, row["report_id"], row.get("filters") or {}, brand, settings)
+        else:
+            snap = _profile_snapshot(conn, workspace_id, row["person_id"], brand, row.get("filters"), settings)
     snap["title"] = row["title"]
     snap["generated_at"] = datetime.now(UTC).isoformat()
     html = _render_html(snap, row["title"], settings.public_base_url or "", row["slug"])
@@ -1267,6 +1280,9 @@ def create_publication(conn: Connection, settings: Settings, workspace_id: UUID,
         raise ValueError("unknown_report")
     if kind == "player_profile" and not person_id:
         raise ValueError("person_required")
+    # Guard: never publish a profile whose figures draw on a licensed, non-publishable source (e.g. CSW).
+    if kind == "player_profile" and person_id and person_has_never_publish_data(conn, workspace_id, person_id):
+        raise ValueError("source_not_publishable")
     if kind == "player_profile" and (filters or {}).get("organisation_id"):
         ok = conn.execute(text("SELECT 1 FROM organisation WHERE id = CAST(:o AS uuid) AND workspace_id = :w"),
                           {"o": str(filters["organisation_id"]), "w": workspace_id}).first()

@@ -8,6 +8,9 @@ balls faced are unknown). Nothing is fabricated.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
@@ -17,12 +20,37 @@ from sqlalchemy.engine import Connection
 # classification split -> match.classification value (stored in the contribution metrics)
 _SPLIT = {"home_away": "home_away", "finals": "final", "grand_final": "grand_final"}
 
+# --- publishing guard: exclude licensed, non-publishable sources from PUBLIC snapshots -------------
+# Some imported data (e.g. ``source_system='csw'`` — licensed CSW/TasStats scorecards) may be used in a
+# workspace's OWN in-app statistics but must NEVER be rendered into public (published) output. The
+# publishing layer enters this scope while building a public snapshot; every ledger aggregate built
+# inside it then transparently excludes these sources. In-app statistics (outside the scope) are
+# unchanged. A per-task ``ContextVar`` is used so the exclusion reaches every query the snapshot makes
+# without threading a flag through the whole report/profile stack, and resets automatically afterwards.
+_PUBLIC_EXCLUDE_SOURCES: ContextVar[tuple[str, ...]] = ContextVar("public_exclude_sources", default=())
+
+
+@contextmanager
+def exclude_sources_from_public(sources: Iterable[str]) -> Iterator[None]:
+    """Within this scope, every ledger aggregate excludes matches whose ``source_system`` is in
+    ``sources`` (used by the publishing layer so licensed data never reaches public snapshots)."""
+    token = _PUBLIC_EXCLUDE_SOURCES.set(tuple(s for s in sources if s))
+    try:
+        yield
+    finally:
+        _PUBLIC_EXCLUDE_SOURCES.reset(token)
+
+
+def _excluded_sources() -> tuple[str, ...]:
+    return _PUBLIC_EXCLUDE_SOURCES.get()
+
 
 def _needs_match_join(filters: dict[str, Any]) -> bool:
     """A join to ``match`` is only needed for format/date/specific-ground filters — scope, team, split and
-    home/away are all on the contribution row (or its metrics). Skipping the join keeps queries fast."""
+    home/away are all on the contribution row (or its metrics). Skipping the join keeps queries fast.
+    A public-snapshot source exclusion also needs the join (it filters on ``match.source_system``)."""
     return bool(filters.get("format") or filters.get("date_from") or filters.get("date_to")
-                or filters.get("venue_id"))
+                or filters.get("venue_id") or _excluded_sources())
 
 
 def _where(filters: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -80,6 +108,13 @@ def _where(filters: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if filters.get("date_to"):
         clauses.append("m.match_date <= :date_to")
         params["date_to"] = filters["date_to"]
+    # Public-snapshot guard: never aggregate licensed / non-publishable sources into published output.
+    # NULL source (ordinary recorded data) always passes; a flagged source is excluded. In-app queries
+    # run outside the scope, so ``excl`` is empty and nothing is filtered.
+    excl = _excluded_sources()
+    if excl:
+        clauses.append("(m.source_system IS NULL OR m.source_system <> ALL(:excl_sources))")
+        params["excl_sources"] = list(excl)
     return " AND ".join(clauses), params
 
 
